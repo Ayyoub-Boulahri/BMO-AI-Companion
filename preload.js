@@ -1,0 +1,35 @@
+// Bridge between the sandboxed renderer and Node/Electron.
+const { contextBridge, ipcRenderer } = require('electron');
+
+let nextId = 1;
+
+contextBridge.exposeInMainWorld('bmo', {
+  platform: process.platform,
+  versions: {
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+  },
+
+  llm: {
+    /** -> Promise<{ ok, model?, models?, error? }> */
+    status: () => ipcRenderer.invoke('llm:status'),
+
+    /**
+     * Streaming chat with the local LLM.
+     * @param messages [{role, content}]
+     * @param onDelta  called with each text chunk
+     * @returns {{ done: Promise<string>, abort: () => void }}
+     */
+    chat(messages, onDelta) {
+      const id = `${Date.now()}-${nextId++}`;
+      const listener = (_e, msg) => {
+        if (msg.id === id) onDelta?.(msg.delta);
+      };
+      ipcRenderer.on('llm:delta', listener);
+      const done = ipcRenderer
+        .invoke('llm:chat', { id, messages })
+        .finally(() => ipcRenderer.removeListener('llm:delta', listener));
+      return { done, abort: () => ipcRenderer.send('llm:abort', id) };
+    },
+  },
+});

@@ -1,0 +1,88 @@
+// Ollama client — runs in the Electron MAIN process (Node fetch, no CORS issues).
+// The renderer talks to it through IPC (see main.js + preload.js).
+
+const BASE = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
+
+// First installed model from this list wins, unless BMO_MODEL is set.
+const PREFERRED = ['llama3.1:8b', 'llama3:8b', 'mistral:latest', 'mistral', 'phi3:mini', 'phi3:latest'];
+
+let cachedModel = null;
+
+async function listModels() {
+  const res = await fetch(`${BASE}/api/tags`, { signal: AbortSignal.timeout(3000) });
+  if (!res.ok) throw new Error(`Ollama /api/tags HTTP ${res.status}`);
+  const { models = [] } = await res.json();
+  return models.map((m) => m.name);
+}
+
+/** -> { ok: true, model, models } | { ok: false, error, models? } */
+async function status() {
+  let models;
+  try {
+    models = await listModels();
+  } catch (err) {
+    cachedModel = null;
+    return { ok: false, error: `Ollama is not reachable at ${BASE} (${err.message})` };
+  }
+  const wanted = process.env.BMO_MODEL;
+  let model = null;
+  if (wanted) model = models.find((m) => m === wanted || m === `${wanted}:latest`) || null;
+  else model = PREFERRED.find((p) => models.includes(p)) || models[0] || null;
+
+  if (!model) {
+    return {
+      ok: false,
+      models,
+      error: wanted ? `Model "${wanted}" is not installed (ollama pull ${wanted})` : 'No models installed (ollama pull llama3.1:8b)',
+    };
+  }
+  cachedModel = model;
+  return { ok: true, model, models };
+}
+
+/**
+ * Streaming chat. Calls onDelta(textChunk) as tokens arrive; resolves with the full text.
+ * @param {{messages: {role: string, content: string}[], signal?: AbortSignal, onDelta?: (s: string) => void}} p
+ */
+async function chat({ messages, signal, onDelta }) {
+  if (!cachedModel) {
+    const s = await status();
+    if (!s.ok) throw new Error(s.error);
+  }
+  const res = await fetch(`${BASE}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({
+      model: cachedModel,
+      messages,
+      stream: true,
+      keep_alive: '30m',
+      options: { temperature: 0.8, top_p: 0.9, num_predict: 220, repeat_penalty: 1.1 },
+    }),
+  });
+  if (!res.ok) throw new Error(`Ollama /api/chat HTTP ${res.status}: ${await res.text()}`);
+
+  const decoder = new TextDecoder();
+  let buf = '';
+  let full = '';
+  for await (const chunk of res.body) {
+    buf += decoder.decode(chunk, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.error) throw new Error(msg.error);
+      const delta = msg.message?.content || '';
+      if (delta) {
+        full += delta;
+        onDelta?.(delta);
+      }
+    }
+  }
+  return full;
+}
+
+module.exports = { status, chat, listModels, BASE };
