@@ -1,16 +1,15 @@
 # BMO Companion
 
-A BMO-inspired desktop companion with an animated face, powered by a local LLM through [Ollama](https://ollama.com). See `plan.md` for the full design.
+A little desktop friend inspired by BMO. It has an animated face and talks through a local LLM running on [Ollama](https://ollama.com).
+
+<p align="center"><img src="docs/bmo.png" alt="BMO" width="300"></p>
+
+## Run
 
 ```bash
-# one-time: install Ollama and a model
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull llama3.1:8b
-
+ollama pull llama3.1:8b   # needs Ollama installed
 npm install
 npm start
 ```
 
-- Type to BMO, or click the screen to poke it.
-- **Ctrl+H**: chat log. **Ctrl+E**: face-state debug bar.
-- `BMO_MODEL=phi3:mini npm start` picks a specific model; `OLLAMA_HOST` changes the server address.
+Type to chat or click the screen to poke BMO. **Ctrl+H** opens the chat log and **Ctrl+E** shows the face states.
