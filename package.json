@@ -1,0 +1,13 @@
+{
+  "name": "bmo-companion",
+  "version": "0.1.0",
+  "description": "BMO-inspired desktop AI companion with an animated face, powered by a local LLM",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.2.3"
+  }
+}
