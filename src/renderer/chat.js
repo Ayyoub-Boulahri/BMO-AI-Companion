@@ -36,9 +36,11 @@ export class Chat {
   /**
    * Start a BMO line that arrives in pieces. Text is revealed at typewriter pace
    * (speeding up when a backlog builds). onStart/onEnd bracket the visible typing.
+   * With `gate`, nothing is revealed until that promise settles (e.g. the voice starts);
+   * `charMs` sets a steady pace (no backlog speed-up) to roughly follow speech.
    * @returns {{ push(s: string): void, finish(final?: {text, emotion}): Promise<void>, cancel(): void }}
    */
-  stream({ onStart, onEnd } = {}) {
+  stream({ onStart, onEnd, gate, charMs } = {}) {
     this.#stopTyping();
     this.bubble.classList.remove('thinking');
     this.bubble.classList.add('show');
@@ -53,6 +55,8 @@ export class Chat {
     let complete = false; // finish() received the final text
     let resolveDone;
     const done = new Promise((r) => (resolveDone = r));
+    let open = !gate;
+    gate?.finally(() => { open = true; });
 
     const end = () => {
       if (ended) return;
@@ -64,9 +68,10 @@ export class Chat {
     };
 
     const tick = () => {
+      if (!open) return;
       if (queue.length) {
         if (!started) { started = true; onStart?.(); }
-        const n = 1 + Math.floor(queue.length / 40);
+        const n = charMs ? 1 : 1 + Math.floor(queue.length / 40);
         shown += queue.slice(0, n);
         queue = queue.slice(n);
         this.text.textContent = shown;
@@ -76,7 +81,7 @@ export class Chat {
         end();
       }
     };
-    this.timer = setInterval(tick, CHAR_MS);
+    this.timer = setInterval(tick, charMs || CHAR_MS);
     this.cancelCurrent = () => {
       if (!ended && !complete) entry.interrupted();
       queue = '';
@@ -109,8 +114,8 @@ export class Chat {
   }
 
   /** Say a complete line (scripted lines, pokes, errors). */
-  say(text, { emotion, onStart, onEnd } = {}) {
-    const s = this.stream({ onStart, onEnd });
+  say(text, { emotion, ...opts } = {}) {
+    const s = this.stream(opts);
     s.push(text);
     return s.finish({ text, emotion });
   }

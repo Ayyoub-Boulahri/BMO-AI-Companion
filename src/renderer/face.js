@@ -7,6 +7,8 @@
 const K = 0.5523; // cubic-bezier circle constant
 const MORPH_MS = 200;
 const TALK_MS = 150;
+const MOUTH_QUIET = 0.02; // voice RMS below this: mouth closed
+const MOUTH_LOUD = 0.09;  // above this: wide open
 
 // ---------- shape builders (all return [[cmd, ...nums], ...]) ----------
 
@@ -180,6 +182,7 @@ export class Face {
     this.emotion = name;
     const e = EMOTIONS[name];
 
+    this.mouthShape = null;
     this.#morph(this.#targetFor(name, this.talking ? 'talkA' : null));
 
     const [bl, br] = e.brows || [null, null];
@@ -202,8 +205,22 @@ export class Face {
     this.el.gaze.style.transform = `translate(${dx}px, ${dy}px)`;
   }
 
+  /**
+   * Drive the mouth from voice loudness (RMS of the audio, ~0..0.3).
+   * Marks BMO as talking; call talk(false) when the voice stops.
+   */
+  mouthLevel(rms) {
+    clearInterval(this.talkTimer);
+    this.talking = true;
+    const shape = rms < MOUTH_QUIET ? EMOTIONS[this.emotion].mouth : rms < MOUTH_LOUD ? 'talkB' : 'talkA';
+    if (shape === this.mouthShape) return;
+    this.mouthShape = shape;
+    this.#morph(this.#targetFor(this.emotion, shape), 70);
+  }
+
   /** Start/stop the talking mouth (toggles open/closed every ~150ms). */
   talk(on) {
+    this.mouthShape = null;
     if (on === this.talking) return;
     this.talking = on;
     clearInterval(this.talkTimer);

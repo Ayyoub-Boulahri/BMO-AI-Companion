@@ -245,6 +245,7 @@ html, body {
   border-radius: 50%; background: #c95a5a; vertical-align: 0;
 }
 .brain.ok::before { background: #5fd38a; }
+.topbar-right { display: flex; gap: 10px; }
 .log-toggle { background: none; border: 0; color: #9cc8bd; font-size: 11px; cursor: pointer; text-decoration: underline; }
 
 /* ---------- chat log drawer ---------- */

@@ -12,4 +12,4 @@ npm install
 npm start
 ```
 
-Type to chat or click the screen to poke BMO. **Ctrl+H** opens the chat log and **Ctrl+E** shows the face states.
+Type to chat or click the screen to poke BMO. **Ctrl+M** turns BMO's voice on/off (needs [edge-tts](https://github.com/rany2/edge-tts) and internet), **Ctrl+H** opens the chat log and **Ctrl+E** shows the face states.

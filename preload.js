@@ -32,4 +32,11 @@ contextBridge.exposeInMainWorld('bmo', {
       return { done, abort: () => ipcRenderer.send('llm:abort', id) };
     },
   },
+
+  tts: {
+    /** -> Promise<{ ok, voice?, error? }> */
+    status: () => ipcRenderer.invoke('tts:status'),
+    /** -> Promise<Uint8Array> MP3 bytes */
+    speak: (text) => ipcRenderer.invoke('tts:speak', text),
+  },
 });

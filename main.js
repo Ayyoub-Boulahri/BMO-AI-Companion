@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const ollama = require('./src/llm/ollama');
+const tts = require('./src/voice/tts');
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -52,6 +53,12 @@ ipcMain.handle('llm:chat', async (event, { id, messages }) => {
 });
 
 ipcMain.on('llm:abort', (_e, id) => running.get(id)?.abort());
+
+// ---------- TTS IPC ----------
+// tts:status      -> { ok, voice?, error? }
+// tts:speak text  -> MP3 bytes
+ipcMain.handle('tts:status', () => tts.status());
+ipcMain.handle('tts:speak', (_e, text) => tts.speak(String(text).slice(0, 1000)));
 
 app.whenReady().then(() => {
   createWindow();
