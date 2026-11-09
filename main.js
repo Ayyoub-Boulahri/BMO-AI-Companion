@@ -1,9 +1,18 @@
 // Electron main process: creates the BMO window and hosts the LLM bridge.
-const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session, protocol, net } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const ollama = require('./src/llm/ollama');
 const tts = require('./src/voice/tts');
 const stt = require('./src/voice/stt');
+const weather = require('./src/modules/weather');
+const music = require('./src/modules/music');
+
+// Music reaches the renderer as bmo-media://local/<n> or bmo-media://deezer/<id>.
+// CORS headers let the renderer's WebAudio analyser read the samples (visualizer).
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'bmo-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } },
+]);
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -70,7 +79,29 @@ ipcMain.handle('stt:transcribe', (_e, pcm) => {
   return stt.transcribe(pcm);
 });
 
+// ---------- modules IPC ----------
+// weather:get place?   -> { place, country, temp, feels, desc, icon, ... } (no place = BMO_CITY)
+// weather:defaultCity  -> BMO_CITY or ''
+// music:find query     -> { source: 'local'|'deezer', title, artist, url } | null
+// music:status         -> { dir, localCount }
+ipcMain.handle('weather:get', (_e, place) => weather.get(place ? String(place).slice(0, 80) : ''));
+ipcMain.handle('weather:defaultCity', () => weather.defaultCity());
+ipcMain.handle('music:find', (_e, query) => music.find(String(query || '').slice(0, 120)));
+ipcMain.handle('music:status', () => music.status());
+
+async function serveMedia(request) {
+  const target = music.resolve(request.url);
+  if (!target) return new Response('not found', { status: 404 });
+  const res = await net.fetch(target.file ? pathToFileURL(target.file).href : target.url, {
+    headers: request.headers.get('range') ? { range: request.headers.get('range') } : {},
+  });
+  const headers = new Headers(res.headers);
+  headers.set('access-control-allow-origin', '*');
+  return new Response(res.body, { status: res.status, headers });
+}
+
 app.whenReady().then(() => {
+  protocol.handle('bmo-media', serveMedia);
   // The microphone is the only permission BMO needs (push-to-talk).
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => {
     cb(permission === 'media' && (details.mediaTypes || []).every((t) => t === 'audio'));

@@ -1,7 +1,7 @@
 # Architecture
 
 BMO is an Electron app with two processes. The **renderer** draws the face and runs the chat UI.
-The **main** process talks to the outside world (Ollama, edge-tts, Whisper). They only meet through the
+The **main** process talks to the outside world (Ollama, edge-tts, Whisper, Open-Meteo, Deezer, your music folder). They only meet through the
 `window.bmo` bridge in `preload.js`.
 
 ```mermaid
@@ -15,7 +15,9 @@ flowchart LR
     voice["voice.js<br/>speech clips + mouth level"]
     mic["mic.js<br/>push-to-talk recorder"]
     sfx["sfx.js<br/>8-bit beeps"]
+    mods["modules.js<br/>actions: music, weather, timer"]
     app --> chat
+    app --> mods
     app --> mic
     app --> sfx
     app --> pers
@@ -31,12 +33,17 @@ flowchart LR
     ollama["llm/ollama.js"]
     tts["voice/tts.js"]
     stt["voice/stt.js"]
+    wx["modules/weather.js"]
+    mus["modules/music.js<br/>+ bmo-media:// protocol"]
   end
 
   R <-->|IPC| bridge <-->|IPC| M
   ollama <-->|HTTP stream| O[("Ollama<br/>llama3.1:8b")]
   tts -->|spawns| E[["edge-tts CLI<br/>(internet)"]]
   stt <-->|stdin/stdout| W[["stt_server.py<br/>faster-whisper small.en"]]
+  wx -->|HTTPS| OM[("Open-Meteo")]
+  mus -->|HTTPS| DZ[("Deezer previews")]
+  mus -->|reads| MF[("~/Music")]
 ```
 
 ## One message, start to finish
@@ -69,8 +76,23 @@ sequenceDiagram
   M->>T: synthesize
   T-->>A: mp3 bytes
   A->>U: voice plays, mouth follows loudness, bubble types along
-  Note over A: [ACTION:x] tag → module (Phase 4)
+  Note over A: [ACTION:x:value] tag → modules.js<br/>(music starts once BMO stops talking)
 ```
+
+## Actions
+
+The LLM ends a reply with an action tag when you ask BMO to do something.
+`checkAction()` double-checks it against what you actually said, then `modules.js` runs it.
+
+| Tag | What happens |
+|-----|--------------|
+| `[ACTION:play_music:jazz]` | finds a song (your music folder, else a Deezer preview), mini player + dancing |
+| `[ACTION:stop_music]` | stops it |
+| `[ACTION:show_weather]` | weather card for your city (the weather is already in BMO's prompt) |
+| `[ACTION:show_weather:Tokyo]` | fetches Tokyo, shows the card, BMO comments in a second reply |
+| `[ACTION:set_location:Paris]` | remembers your city |
+| `[ACTION:set_timer:300]` / `[ACTION:set_alarm:07:30]` / `[ACTION:stop_timer]` | countdown on the screen, rings at the end |
+| `[ACTION:sing]` | BMO plays a little 8-bit melody and dances |
 
 Why the LLM and TTS calls live in main: Ollama's CORS check rejects the renderer's `file://`
 origin, and only main can start programs like edge-tts and the Whisper worker.

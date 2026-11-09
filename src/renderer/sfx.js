@@ -10,7 +10,7 @@ const hz = (n) => {
   return 440 * 2 ** ((NOTES[name] + (oct - 4) * 12) / 12);
 };
 
-// Each sound: [note or Hz, duration s, wave?, slide-to Hz?] played one after another.
+// Each sound: [note or Hz (0 = rest), duration s, wave?, slide-to Hz?] played one after another.
 const SOUNDS = {
   boot: [['C5', 0.08], ['E5', 0.08], ['G5', 0.08], ['C6', 0.18]],
   poke: [[500, 0.06, 'square', 1100]],
@@ -19,6 +19,16 @@ const SOUNDS = {
   listenOn: [['C5', 0.05], ['G5', 0.08]],
   listenOff: [['G5', 0.05], ['C5', 0.08]],
   error: [['E4', 0.1], ['C4', 0.1], [110, 0.22, 'square', 70]],
+  tick: [['A5', 0.05]],
+  tickLast: [['A6', 0.12]],
+  alarm: [['E6', 0.1], ['C6', 0.1], ['E6', 0.1], ['C6', 0.1], [0, 0.15], ['E6', 0.1], ['C6', 0.1], ['E6', 0.1], ['C6', 0.1]],
+  // BMO's little song (for [ACTION:sing])
+  song: [
+    ['C5', 0.18], ['E5', 0.18], ['G5', 0.18], ['E5', 0.18], ['F5', 0.18], ['A5', 0.18], ['G5', 0.36],
+    ['E5', 0.18], ['G5', 0.18], ['C6', 0.36], ['B5', 0.18], ['A5', 0.18], ['G5', 0.36],
+    ['F5', 0.18], ['E5', 0.18], ['D5', 0.18], ['G5', 0.18], ['E5', 0.18], ['D5', 0.18], ['C5', 0.54],
+    [0, 0.1], ['G5', 0.09], ['C6', 0.3],
+  ],
 };
 
 export class Sfx {
@@ -32,15 +42,19 @@ export class Sfx {
     try { localStorage.setItem(STORE_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
   }
 
-  /** @param {keyof SOUNDS} name */
+  /**
+   * @param {keyof SOUNDS} name
+   * @returns {number} the sound's length in ms (0 if not played)
+   */
   play(name) {
     const seq = SOUNDS[name];
-    if (!this.enabled || !seq) return;
+    if (!this.enabled || !seq) return 0;
     try {
       this.ctx ||= new AudioContext();
       if (this.ctx.state === 'suspended') this.ctx.resume();
       let t = this.ctx.currentTime + 0.01;
       for (const [note, dur, wave = 'square', slide] of seq) {
+        if (!note) { t += dur; continue; } // rest
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = wave;
@@ -58,7 +72,9 @@ export class Sfx {
       }
     } catch (err) {
       console.warn('[BMO] sound effect failed:', err.message);
+      return 0;
     }
+    return seq.reduce((ms, [, d]) => ms + d * 1000, 0);
   }
 }
 

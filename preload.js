@@ -46,4 +46,16 @@ contextBridge.exposeInMainWorld('bmo', {
     /** @param pcm Float32Array, mono 16 kHz -> Promise<string> */
     transcribe: (pcm) => ipcRenderer.invoke('stt:transcribe', new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)),
   },
+
+  weather: {
+    /** @param place city name, or '' for BMO_CITY -> Promise<weather> */
+    get: (place) => ipcRenderer.invoke('weather:get', place),
+    defaultCity: () => ipcRenderer.invoke('weather:defaultCity'),
+  },
+
+  music: {
+    /** -> Promise<{ source, title, artist, url } | null> */
+    find: (query) => ipcRenderer.invoke('music:find', query),
+    status: () => ipcRenderer.invoke('music:status'),
+  },
 });

@@ -4,7 +4,17 @@
 export const LLM_EMOTIONS = [
   'happy', 'excited', 'confused', 'sad', 'sleepy', 'proud', 'scared', 'love', 'curious', 'dramatic',
 ];
-export const ACTIONS = ['play_music', 'show_weather', 'set_timer', 'tell_joke', 'sing'];
+// Actions BMO can trigger: name -> how the model should fill the value (null = no value).
+export const ACTIONS = {
+  play_music: 'what to play',
+  stop_music: null,
+  show_weather: 'city (optional)',
+  set_timer: 'seconds',
+  set_alarm: 'HH:MM',
+  stop_timer: null,
+  set_location: 'city',
+  sing: null,
+};
 
 const HISTORY_TURNS = 12; // messages sent back to the model
 
@@ -16,7 +26,11 @@ function timeContext(now = new Date()) {
   return `It is ${part} (${time}, ${day}).${h >= 22 || h < 6 ? ' BMO is a little sleepy because it is late.' : ''}`;
 }
 
-export function systemPrompt({ userName } = {}) {
+/**
+ * @param {{ userName?: string, context?: string[] }} opts
+ *   context: extra facts about right now (weather, music playing, timers...)
+ */
+export function systemPrompt({ userName, context = [] } = {}) {
   const friend = userName ? `Your best friend's name is ${userName}.` : 'You call your best friend "friend". You do not know their name unless they tell you.';
   return `You are BMO, the lovable living video game console from Adventure Time.
 You live with your best friend (the user). You are small, cute, and made of teal-colored plastic, with a screen for a face.
@@ -39,7 +53,16 @@ EMOTIONS you can feel: ${LLM_EMOTIONS.join(', ')}
 FORMAT: start EVERY response with exactly one emotion tag, then the text:
 [EMOTION:happy] Your response text here
 
-If your friend asks BMO to do one of these things, add an action tag at the very end: ${ACTIONS.map((a) => `[ACTION:${a}]`).join(' ')}
+ACTIONS: BMO can do things. ONLY when your friend asks BMO to do one of these, add ONE action tag at the very end of the reply (never add one otherwise):
+[ACTION:play_music:WHAT] play music. WHAT is what they asked for: a genre, mood, artist or song, like [ACTION:play_music:jazz] or [ACTION:play_music:Daft Punk]. If they did not say, use [ACTION:play_music:any]
+[ACTION:stop_music] stop the music
+[ACTION:show_weather] show the weather where your friend lives. For another city: [ACTION:show_weather:Tokyo] (BMO does not know the weather there yet, so only say BMO will check)
+[ACTION:set_timer:SECONDS] start a timer, in seconds. 5 minutes is [ACTION:set_timer:300]
+[ACTION:set_alarm:HH:MM] alarm at a time on the 24-hour clock. 7 in the morning is [ACTION:set_alarm:07:00]
+[ACTION:stop_timer] cancel the timer or alarm
+[ACTION:set_location:CITY] when your friend tells BMO which city they live in
+[ACTION:sing] ONLY when your friend uses the word "sing": write a tiny cute song in the reply, BMO will play a melody after it
+"Play a song", "put on a song", "start the music" or "can you play music?" means REAL music: use play_music, do not sing and do not ask what kind
 
 EXAMPLES:
 User: What's 2+2?
@@ -48,44 +71,70 @@ User: What's 2+2?
 User: I'm feeling sad today
 [EMOTION:love] Oh no... BMO is here for you. BMO will stay right here. Do you want BMO to play a nice song?
 
-User: Play some music
-[EMOTION:excited] Yay! BMO loves music time! BMO will play something fun! [ACTION:play_music]
+User: Play some jazz
+[EMOTION:excited] Yay! BMO loves jazz! Get ready to snap your fingers! [ACTION:play_music:jazz]
+
+User: Play me a song
+[EMOTION:excited] Ooh, music time! BMO will pick a good one! [ACTION:play_music:any]
+
+User: Set a timer for 10 minutes
+[EMOTION:proud] Okay! BMO will count ten minutes for you! [ACTION:set_timer:600]
+
+User: How is the weather?
+[EMOTION:happy] BMO looked outside! It is 18 degrees and sunny, a perfect day for an adventure! [ACTION:show_weather]
+
+User: I live in Lyon
+[EMOTION:excited] Lyon! BMO will remember that! [ACTION:set_location:Lyon]
 
 User: What is the capital of Japan?
 [EMOTION:excited] Ooh, BMO knows! It is Tokyo! BMO wants to visit Tokyo and play all the arcade games!
 
-CONTEXT: ${timeContext()}`;
+CONTEXT: ${[timeContext(), ...context].join('\n')}`;
 }
 
 /**
  * Build the Ollama message list.
  * @param history [{role: 'user'|'bmo', text, emotion?}] including the newest user message
+ * @param opts systemPrompt options, plus `note`: a hidden instruction for this reply only
+ *   (a module's result to comment on, an idle nudge...). It is not shown or kept in history.
  */
-export function buildMessages(history, opts) {
+export function buildMessages(history, { note, ...opts } = {}) {
   const recent = history.slice(-HISTORY_TURNS);
+  // Where the note goes depends on who spoke last:
+  // - friend last (quick music reply): inside the system prompt. As a trailing system
+  //   message, llama3.1 starts its reply with a stray "assistant".
+  // - BMO last (follow-ups, idle comments): as a trailing system message, otherwise the
+  //   model thinks BMO's turn is over and returns nothing.
+  const noteText = note ? `${note} Start with an emotion tag as always.` : '';
+  const userLast = recent.at(-1)?.role === 'user';
+  const system = systemPrompt(opts) + (note && userLast ? `\n\nINSTRUCTION FOR THIS REPLY ONLY: ${noteText}` : '');
   return [
-    { role: 'system', content: systemPrompt(opts) },
+    { role: 'system', content: system },
     ...recent.map((m) =>
       m.role === 'user'
         ? { role: 'user', content: m.text }
         : { role: 'assistant', content: `[EMOTION:${m.emotion || 'happy'}] ${m.text}` },
     ),
+    ...(note && !userLast ? [{ role: 'system', content: noteText }] : []),
   ];
 }
 
 // ---------- parsing ----------
 
-const TAG_RE = /\[\s*(EMOTION|ACTION)\s*[:=]\s*([a-z_]+)\s*\]/gi;
+// [EMOTION:x], [ACTION:x] or [ACTION:x:value] (the value may contain ':' as in 07:30).
+const TAG_RE = /\[\s*(EMOTION|ACTION)\s*[:=]\s*([a-z_]+)\s*(?:[:=]\s*([^\]]{0,80}?))?\s*\]/gi;
 const LOOSE_HEAD_RE = /^\s*\[\s*([a-z]+)\s*\]/i; // e.g. "[happy] ..."
 
-/** Parse a full response into { emotion, text, action }. */
+/** Parse a full response into { emotion, text, action: { name, arg } | null }. */
 export function parseResponse(raw, fallback = 'happy') {
   let emotion = null;
   let action = null;
-  let text = raw.replace(TAG_RE, (_m, kind, value) => {
+  let text = raw.replace(TAG_RE, (_m, kind, value, arg) => {
     value = value.toLowerCase();
     if (kind.toUpperCase() === 'EMOTION' && !emotion && LLM_EMOTIONS.includes(value)) emotion = value;
-    if (kind.toUpperCase() === 'ACTION' && !action && ACTIONS.includes(value)) action = value;
+    if (kind.toUpperCase() === 'ACTION' && !action && value in ACTIONS) {
+      action = { name: value, arg: (arg || '').trim().replace(/^["']|["']$/g, '') };
+    }
     return '';
   });
   const loose = text.match(LOOSE_HEAD_RE);
@@ -98,7 +147,10 @@ export function parseResponse(raw, fallback = 'happy') {
 
 function cleanText(t) {
   return t
+    .replace(/^\s*assistant\b[:\s]*/i, '') // leaked chat-template role name
     .replace(/\*[^*]{1,40}\*/g, '') // *stage directions*
+    .replace(/\[[^\]]{0,80}\]/g, '') // [Singing], [BGM: ...] (real tags are already removed)
+    .replace(/\([^)]{0,160}\)/g, '') // (BMO starts playing an imaginary guitar)
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -120,16 +172,20 @@ export class StreamParser {
     this.raw += delta;
     const out = {};
     if (!this.emotion) {
-      const head = this.raw.trimStart();
+      const head = this.raw.trimStart().replace(/^assistant\b\s*/i, ''); // leaked role name
+      if ('assistant'.startsWith(head.toLowerCase())) return { text: '' }; // might still be "assist..."
+
       const decided = head.includes(']') || head.length > 24 || (head.length > 0 && head[0] !== '[');
       if (!decided) return { text: '' };
       this.emotion = parseResponse(this.raw, this.fallback).emotion;
       out.emotion = this.emotion;
     }
-    // Hold back anything after an unclosed '[' (tag in progress) or an odd '*' (stage direction).
+    // Hold back anything after an unclosed '[' (tag in progress), '(' or odd '*' (stage direction).
     let safe = this.raw;
     const open = safe.lastIndexOf('[');
     if (open > safe.lastIndexOf(']')) safe = safe.slice(0, open);
+    const paren = safe.lastIndexOf('(');
+    if (paren > safe.lastIndexOf(')')) safe = safe.slice(0, paren);
     if ((safe.match(/\*/g) || []).length % 2 === 1) safe = safe.slice(0, safe.lastIndexOf('*'));
     // Cleaned text is trimmed, so a word boundary shows up as a leading space on the next chunk.
     const clean = parseResponse(safe, this.fallback).text;
@@ -141,4 +197,93 @@ export class StreamParser {
   finish() {
     return parseResponse(this.raw, this.fallback);
   }
+}
+
+// ---------- action safety net ----------
+// llama3.1:8b sometimes says "BMO stopped the music!" without the tag, or adds an
+// action nobody asked for. These checks look at what the friend actually said.
+
+const STOP_MUSIC_RE = /\b(stop|pause|turn off|switch off|shut off|kill|enough|no more)\b.*\b(music|song|songs|it|that)\b|\b(turn|switch|shut) (it|that|the music|this) off\b|\b(stop|pause|silence)\b\s*[.!]*$/i;
+const STOP_TIMER_RE = /\b(cancel|stop|turn off|switch off|delete|remove|clear|forget)\b.*\b(timer|alarm|countdown)\b/i;
+const LOCATION_RE = /\b(?:i live in|i'm living in|i am living in|i'm from|i am from|my city is|i moved to|i'm in|i am in)\s+([\p{L}][\p{L} .'-]{1,40}?)(?:\s+(?:now|today|right now))?\s*[.!?]*$/iu;
+
+const MUSIC_RE = /\b(play|put on|start|turn on|listen to|blast)\b.*\b(music|song|songs|track|tune|tunes|playlist|jazz|rock|pop)\b|\b(music|song) (please|time|now)\b|^\s*music\s*[.!?]*$/i;
+
+// Weather questions: always about the weather, or weather words asked as a question.
+const WEATHER_ALWAYS_RE = /\b(weather|wheather|whether forecast|um[bp]+r?[ae]ll?as?|forecast|temperature|degrees)\b/i;
+const WEATHER_WORD_RE = /\b(rain|raining|rainy|snow|snowing|sunny|sun out|cloudy|cold|hot|warm|chilly|freezing|windy|storm|stormy|jacket|coat|sunscreen)\b/i;
+const QUESTION_RE = /\?\s*$|^\s*(is|will|does|do|should|how|what|can|could|would|am|are)\b/i;
+
+function isWeatherQuestion(text) {
+  if (/\b(play|music|song|timer|alarm)\b/i.test(text)) return false;
+  return WEATHER_ALWAYS_RE.test(text) || (WEATHER_WORD_RE.test(text) && QUESTION_RE.test(text));
+}
+
+/** "is it raining in Tokyo?" -> "Tokyo"; "do I need an umbrella?" -> '' (home) */
+function weatherPlace(text) {
+  const m = text.match(/\b(?:in|at|for)\s+([\p{L}][\p{L} .'-]{1,40}?)\s*(?:today|tonight|tomorrow|now|right now|this \w+)?\s*[?.!]*$/iu);
+  const place = m?.[1].trim();
+  if (!place) return '';
+  // Lowercase is fine here ("in new york"): after "weather ... in", it's almost always a place.
+  const words = place.split(/\s+/);
+  const plain = words.length <= 3 && !words.some((w) => /^(the|a|an|my|your|our|this|that|bed|here|general)$/i.test(w));
+  return plain && looksLikePlace(words.length === 1 ? place : place.replace(/\b\p{L}/gu, (c) => c.toUpperCase())) ? place : '';
+}
+
+// "play a game", "play with me": not music.
+const GAME_RE = /\b(game|games|with me|together|hide and seek|tag|chess|cards|pretend|outside|football|soccer)\b/i;
+
+/** "play some jazz please" -> "jazz"; "play a song" -> "any"; "can you play as it was" -> "as it was" */
+function musicQuery(text) {
+  const m = text.match(/\b(?:play|put on|listen to|blast)\s+(?:me\s+)?(?:some\s+|a\s+|an\s+|the\s+)?(.+?)\s*(?:please|for me|now)?\s*[.!?]*$/i);
+  const q = (m?.[1] || '')
+    .replace(/\b(the )?(music|songs?|tracks?|tunes?|something|anything|playlist)( called| named)?\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return q || 'any';
+}
+
+// Actions with side effects that must match the request.
+const NEEDS = {
+  sing: /\bsing/i, // "play a song" is a music request, not a singing one
+  set_timer: /\b(timer|minute|minutes|second|seconds|hour|hours|remind|count|countdown)\b/i,
+  set_alarm: /\b(alarm|wake|remind|o'?clock|\d{1,2}[:h]\d{2}|\d{1,2}\s*(am|pm))\b/i,
+};
+
+/**
+ * Final action for a reply to `userText`: drops implausible actions and fills in
+ * obvious commands the model forgot.
+ * @param {{name, arg}|null} action what the model asked for
+ * @param {string} userText the friend's message ('' for idle/follow-up replies)
+ * @param {{ musicPlaying?: boolean, timerActive?: boolean }} state
+ */
+export function checkAction(action, userText, { musicPlaying = false, timerActive = false } = {}) {
+  if (!userText) return null; // follow-ups and idle comments never trigger actions (they still try)
+  if (action && NEEDS[action.name] && !NEEDS[action.name].test(userText)) action = null;
+  // "play as it was" / "play a song" / "start the music": real music, searched with the friend's
+  // own words (the model drops titles: "As It Was by Harry Styles" became just "Harry Styles").
+  const wantsMusic = !/\bsing/i.test(userText) && !GAME_RE.test(userText)
+    && (MUSIC_RE.test(userText) || /\b(play|put on|blast)\s+\S/i.test(userText));
+  if (wantsMusic && (!action || action.name === 'sing' || action.name === 'play_music')) {
+    const q = musicQuery(userText);
+    return { name: 'play_music', arg: q !== 'any' ? q : action?.arg || 'any' };
+  }
+  if (action?.name === 'show_weather' && !action.arg) return { name: 'show_weather', arg: weatherPlace(userText) }; // model dropped the city
+  if (action) return action;
+  if (/\bsing\b/i.test(userText)) return { name: 'sing', arg: '' }; // lyrics came without the tag
+  if (isWeatherQuestion(userText)) return { name: 'show_weather', arg: weatherPlace(userText) };
+  if (musicPlaying && STOP_MUSIC_RE.test(userText)) return { name: 'stop_music', arg: '' };
+  if (timerActive && STOP_TIMER_RE.test(userText)) return { name: 'stop_timer', arg: '' };
+  const loc = userText.trim().match(LOCATION_RE);
+  if (loc && looksLikePlace(loc[1].trim())) return { name: 'set_location', arg: loc[1].trim() };
+  return null;
+}
+
+/** "New York", "Rio de Janeiro", "casablanca" (single word) yes; "a small house with my cat" no. */
+function looksLikePlace(name) {
+  const words = name.split(/\s+/);
+  if (words.length === 1) {
+    return !/^(a|an|the|here|there|home|it|this|that|today|tonight|tomorrow|outside|now|morning|evening|afternoon|general|town|city)$/i.test(name);
+  }
+  return words.length <= 4 && words.every((w) => /^\p{Lu}/u.test(w) || /^(de|del|da|do|la|le|el|al|of|upon|sur|am|on)$/.test(w));
 }

@@ -4,7 +4,8 @@ import { Chat } from './chat.js';
 import { Voice } from './voice.js';
 import { Mic } from './mic.js';
 import { Sfx } from './sfx.js';
-import { buildMessages, StreamParser } from '../llm/personality.js';
+import { createModules } from './modules.js';
+import { buildMessages, StreamParser, checkAction } from '../llm/personality.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,7 +24,10 @@ const sfx = new Sfx();
 
 const voice = new Voice({
   onLevel: (rms) => face.mouthLevel(rms),
-  onSpeaking: (on) => { if (!on) face.talk(false); },
+  onSpeaking: (on) => {
+    if (!on) face.talk(false);
+    modules.player.duck(on || hearing); // music gets quieter while BMO talks
+  },
 });
 
 function scheduleDecay() {
@@ -79,12 +83,16 @@ async function refreshBrain() {
 
 // ---------- talking to the LLM ----------
 
-async function ask() {
+/**
+ * Get a reply from the LLM (streamed to the face, bubble and voice), then run its action.
+ * @param {{ note?: string }} opts note: hidden instruction for this reply (module results, idle nudges)
+ */
+async function ask({ note } = {}) {
   // A newer message interrupts whatever BMO was saying.
   current?.abort();
   voice.stop();
   clearTimeout(decayTimer);
-  ++turn;
+  const t = ++turn;
 
   if (!brain.ok && !(await refreshBrain()).ok) {
     sfx.play('error');
@@ -107,15 +115,38 @@ async function ask() {
     line = startLine();
     stream = chat.stream(line.typing);
   };
-  const req = window.bmo.llm.chat(buildMessages(chat.history), (delta) => {
-    if (current !== req) return;
+  const last = chat.history.at(-1);
+  const userText = !note && last?.role === 'user' ? last.text : ''; // what this reply answers
+  const state = () => ({ musicPlaying: modules.player.playing, timerActive: modules.timer.active });
+  // A clear music request is known from the friend's words alone: BMO answers in one
+  // short sentence and the music starts right after (no made-up lyrics first).
+  const early = userText ? checkAction(null, userText, state()) : null;
+  const quick = early?.name === 'play_music';
+  const hint = quick
+    ? `Your friend asked BMO to play music (${early.arg === 'any' ? 'any song' : `"${early.arg}"`}) and it will start `
+      + 'right after your reply. Reply with ONE short excited sentence (at most 12 words) saying BMO will play it. '
+      + 'Do not describe the song, do not sing, no lyrics, no stage directions.'
+    : note;
+  let cut = false; // quick reply reached its first sentence: the rest is dropped
+  const messages = buildMessages(chat.history, { context: modules.context(), note: hint });
+  const req = window.bmo.llm.chat(messages, (delta) => {
+    if (current !== req || cut) return;
     const out = parser.push(delta);
     if (out.emotion) begin(out.emotion);
-    if (out.text) {
-      stream?.push(out.text);
-      line?.speech?.push(out.text);
-      said += out.text;
+    let text = out.text;
+    if (quick && text) {
+      const end = (said + text).match(/^[\s\S]{12,}?[.!?]+(?=\s|$)/); // first sentence of 12+ chars
+      if (end) {
+        text = end[0].length > said.length ? end[0].slice(said.length) : '';
+        cut = true;
+      }
     }
+    if (text) {
+      stream?.push(text);
+      line?.speech?.push(text);
+      said += text;
+    }
+    if (cut) req.abort();
   });
   current = req;
 
@@ -123,15 +154,20 @@ async function ask() {
     await req.done;
     if (current !== req) return; // superseded
     const final = parser.finish();
+    if (cut) final.text = said.trim();
     if (!stream) begin(final.emotion); // model returned nothing usable before finishing
     if (!final.text) final.text = 'Hmm... BMO forgot what BMO was going to say!';
     if (final.text.startsWith(said)) line.speech?.push(final.text.slice(said.length));
     line.speech?.finish();
-    await stream.finish(final);
-    if (current !== req) return; // interrupted while still typing
-    await voice.idle();
-    if (current !== req) return; // interrupted while still speaking
-    if (final.action) console.info('[BMO] action requested:', final.action); // routed in Phase 4
+    // Resolves once BMO has finished typing and saying the reply.
+    const finished = (async () => {
+      await stream.finish(final);
+      if (current === req) await voice.idle();
+    })();
+    const action = quick ? early : checkAction(final.action, userText, state());
+    if (action) modules.run(action, t, finished); // weather/timers act now, music waits for `finished`
+    await finished;
+    if (current !== req) return; // interrupted while typing or speaking
     scheduleDecay();
   } catch (err) {
     if (current !== req) return; // aborted by a newer message
@@ -155,14 +191,80 @@ const chat = new Chat({
   bubbleText: $('bubble-text'),
   log: $('log-list'),
   onMessage: () => {
+    activity();
     sfx.play('send');
     ask();
   },
 });
 
+const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn });
+
+// ---------- idle: BMO talks first sometimes ----------
+
+const IDLE_MIN_MS = 4 * 60 * 1000;
+const IDLE_MAX_MS = 8 * 60 * 1000;
+const IDLE_MAX_STREAK = 3; // unanswered comments before BMO dozes off
+const IDLE_IDEAS = [
+  'ask them if they want to play a video game with BMO',
+  'tell them a fun fact BMO just remembered',
+  'tell them about a tiny imaginary adventure BMO is having on the desk',
+  'ask them how their day is going',
+  'pretend to be a detective looking for a clue',
+  'offer to play some music for them',
+  'say something about the time of day',
+  'tell them a very short joke',
+];
+const IDLE_SCRIPTED = [
+  { emotion: 'curious', text: 'Psst... friend? Do you want to play a video game with BMO?' },
+  { emotion: 'happy', text: 'BMO is just sitting here being cute. La la la.' },
+  { emotion: 'dramatic', text: 'Detective BMO is on the case! The case of... the quiet room!' },
+];
+let lastActivity = Date.now();
+let idleStreak = 0;
+let nextIdleAt = Date.now() + idleDelay();
+let dozing = false;
+
+function idleDelay() { return IDLE_MIN_MS + Math.random() * (IDLE_MAX_MS - IDLE_MIN_MS); }
+
+/** The user did something: reset the idle clock, wake BMO, silence an alarm. */
+function activity() {
+  lastActivity = Date.now();
+  idleStreak = 0;
+  nextIdleAt = Date.now() + idleDelay();
+  modules.stopRinging();
+  if (dozing) {
+    dozing = false;
+    if (face.emotion === 'sleepy') face.setEmotion('happy');
+  }
+}
+
+function checkIdle(force = false) {
+  const busy = current || hearing || voice.speaking || modules.busy() || chat.bubble.classList.contains('thinking');
+  if (busy || dozing || (!force && Date.now() < nextIdleAt)) return;
+  const h = new Date().getHours();
+  if (idleStreak >= IDLE_MAX_STREAK || h >= 23 || h < 7) {
+    dozing = true; // nobody's around (or it's late): BMO naps quietly until something happens
+    clearTimeout(decayTimer);
+    face.setEmotion('sleepy');
+    return;
+  }
+  idleStreak++;
+  nextIdleAt = Date.now() + idleDelay() * (idleStreak + 1); // further apart each time
+  const min = Math.round((Date.now() - lastActivity) / 60000);
+  if (!brain.ok) return bmoSays(IDLE_SCRIPTED[Math.floor(Math.random() * IDLE_SCRIPTED.length)]);
+  const idea = IDLE_IDEAS[Math.floor(Math.random() * IDLE_IDEAS.length)];
+  ask({
+    note: `(Your friend has been quiet for about ${min} minutes. BMO speaks first: ${idea}. `
+      + 'One or two short sentences. Do not say how many minutes it has been. Do not add an action tag.)',
+  });
+}
+setInterval(checkIdle, 20000);
+window.addEventListener('pointerdown', activity, true);
+
 // Poke BMO's screen
 $('screen').addEventListener('click', () => {
   if (current) return; // don't interrupt a real answer
+  activity();
   const pokes = [
     { emotion: 'excited', text: 'Hee hee! That tickles!' },
     { emotion: 'confused', text: 'Hey! Why did you poke BMO?' },
@@ -198,11 +300,13 @@ async function refreshEars() {
 
 async function startTalking() {
   if (hearing) return;
+  activity();
   if (!ears.ok && !(await refreshEars()).ok) {
     sfx.play('error');
     return bmoSays({ emotion: 'sad', text: 'BMO ears are not working right now. You can type to BMO instead!' });
   }
   hearing = true;
+  modules.player.duck(true);
   // Talking to BMO interrupts whatever BMO was doing.
   current?.abort();
   current = null;
@@ -230,6 +334,7 @@ async function startTalking() {
 
 function stopTalkingUi() {
   clearTimeout(talkTimer);
+  modules.player.duck(voice.speaking);
   input.placeholder = PLACEHOLDER;
   form.classList.remove('listening');
   micBtn.classList.remove('listening');
@@ -353,8 +458,11 @@ voiceBtn.addEventListener('click', toggleVoice);
 
 // expose for debugging in DevTools
 window.face = face;
+window.chat = chat;
 window.voice = voice;
 window.sfx = sfx;
+window.modules = modules;
+window.idleNow = () => checkIdle(true); // DevTools: make BMO say something unprompted
 
 // ---------- boot ----------
 refreshEars();

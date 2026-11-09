@@ -125,8 +125,61 @@ html, body {
   box-shadow: inset 0 0 18px rgba(0, 60, 40, 0.25);
   overflow: hidden;
   cursor: pointer;
+  position: relative;
 }
-.screen svg { width: 100%; height: 100%; display: block; }
+.screen > svg { width: 100%; height: 100%; display: block; }
+
+/* ---------- module overlays on the screen ---------- */
+.screen-top {
+  position: absolute; top: 6px; left: 8px; right: 8px;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; pointer-events: none;
+}
+.weather-card {
+  display: flex; align-items: center; gap: 6px; padding: 4px 9px 4px 5px;
+  background: rgba(255, 255, 255, 0.55); border: 2px solid var(--body-dark); border-radius: 10px;
+  color: var(--ink); animation: pop-in 0.25s ease-out;
+}
+.weather-card[hidden], .timer-chip[hidden], .countdown[hidden], .player[hidden] { display: none; }
+.wx-icon { width: 34px; height: 34px; flex: none; }
+.wx-text { display: grid; line-height: 1.15; font-size: 10px; }
+.wx-text b { font-size: 16px; }
+.wx-icon .sun { fill: var(--yellow); stroke: #c9a515; stroke-width: 1; }
+.wx-icon .ray { stroke: #e0b81d; stroke-width: 2; stroke-linecap: round; }
+.wx-icon .moon { fill: #f3e7a6; stroke: #b8a65a; stroke-width: 1; }
+.wx-icon .cloud { fill: #fff; stroke: #6f8f88; stroke-width: 1.4; }
+.wx-icon .drop { stroke: var(--blue); stroke-width: 2; stroke-linecap: round; }
+.wx-icon .flake { fill: #fff; stroke: #6f8f88; stroke-width: 1; }
+.wx-icon .bolt { fill: var(--yellow); stroke: #b8901a; stroke-width: 1; }
+.wx-icon .fog { stroke: #6f8f88; stroke-width: 2.4; stroke-linecap: round; }
+.timer-chip {
+  margin-left: auto; padding: 3px 8px; border-radius: 8px; background: var(--ink); color: var(--screen);
+  font: 700 13px/1.2 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: 0.5px;
+}
+.countdown {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  font: 800 92px/1 ui-monospace, "DejaVu Sans Mono", monospace; color: var(--ink);
+  background: rgba(199, 241, 214, 0.82);
+}
+.countdown.pop { animation: pop-in 0.3s ease-out; }
+.player {
+  position: absolute; left: 8px; right: 8px; bottom: 6px; height: 30px;
+  display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px;
+  background: rgba(16, 34, 28, 0.82); border-radius: 9px; color: var(--screen); animation: pop-in 0.25s ease-out;
+}
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 18px; flex: none; }
+.bars i { width: 4px; height: 100%; background: var(--green); transform-origin: bottom; transform: scaleY(0.08); }
+.track { flex: 1; overflow: hidden; white-space: nowrap; font-size: 11px; mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.track span { display: inline-block; padding-left: 100%; animation: marquee 12s linear infinite; }
+.music-stop {
+  flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: var(--red); cursor: pointer;
+  display: grid; place-items: center;
+}
+.music-stop::before { content: ""; width: 8px; height: 8px; background: #fff; border-radius: 1px; }
+.screen.has-player > svg { height: 80%; } /* face moves up, clear of the player bar */
+.screen.dancing > svg { animation: dance 0.5s ease-in-out infinite alternate; transform-origin: 50% 80%; }
+@keyframes dance { from { transform: rotate(-4deg) translateY(0); } to { transform: rotate(4deg) translateY(-6px); } }
+@keyframes marquee { to { transform: translateX(-100%); } }
+@keyframes pop-in { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
 /* ---------- face parts ---------- */
 .eye { fill: var(--ink); stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
