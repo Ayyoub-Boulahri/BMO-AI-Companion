@@ -1,11 +1,19 @@
-// BMO's voice: sentence-by-sentence TTS playback with a loudness meter for the mouth.
-// Each sentence is sent to TTS as soon as it is complete, so BMO starts talking
-// while the LLM is still writing; clips play back in order.
+// BMO's voice: TTS playback with a loudness meter for the mouth.
+// To start fast without pausing between phrases, a line is spoken in two clips:
+// the opening sentence(s) (sent to TTS as soon as they are complete, so BMO starts
+// talking while the LLM is still writing) and then the whole rest of the reply in
+// one clip. Clips are decoded as soon as they arrive, trimmed of edge-tts's leading/
+// trailing silence and scheduled back to back.
 
 const RETRY_MS = 60000; // after a TTS failure, fall back to silent mode for a while
 const STORE_KEY = 'bmo.voice.enabled';
 // A sentence ends with . ! ? or … (plus closing quotes/brackets) followed by whitespace.
 const SENTENCE_RE = /^([\s\S]*?[.!?…]+["'”’)\]]*)\s+/;
+// The first clip is at least this long, so the rest has time to be synthesized
+// (~1.5-2.5s per edge-tts call) before the first clip ends.
+const HEAD_MIN_CHARS = 30;
+const SILENCE = 0.01; // amplitude under which edge-tts padding counts as silence
+const EDGE_PAD_S = 0.03; // keep a little air around the trimmed speech
 
 export class Voice {
   /**
@@ -59,6 +67,8 @@ export class Voice {
     this.stop();
     const gen = this.gen;
     let buf = '';
+    let head = ''; // opening sentences collected for the first clip
+    let headSent = false;
     let resolveStarted;
     const started = new Promise((r) => (resolveStarted = r));
     this.startedCb = resolveStarted;
@@ -66,11 +76,13 @@ export class Voice {
     const enqueue = (s) => {
       s = s.trim();
       if (gen !== this.gen || !/[a-z0-9]/i.test(s)) return;
-      const clip = window.bmo.tts.speak(s).catch((err) => {
-        console.warn('[BMO] TTS failed:', err.message);
-        this.failedAt = Date.now();
-        return null;
-      });
+      const clip = window.bmo.tts.speak(s)
+        .then((bytes) => this.#decode(bytes))
+        .catch((err) => {
+          console.warn('[BMO] TTS failed:', err.message);
+          this.failedAt = Date.now();
+          return null;
+        });
       this.queue.push(clip);
       this.#pump(gen);
     };
@@ -79,14 +91,20 @@ export class Voice {
       push: (text) => {
         buf += text;
         let m;
-        while ((m = buf.match(SENTENCE_RE))) {
-          enqueue(m[1]);
+        while (!headSent && (m = buf.match(SENTENCE_RE))) {
+          head += m[0];
           buf = buf.slice(m[0].length);
+          if (head.trim().length >= HEAD_MIN_CHARS) {
+            enqueue(head);
+            headSent = true;
+          }
         }
       },
       finish: () => {
+        if (!headSent) buf = head + buf; // short reply: say it all in one clip
+        headSent = true;
         enqueue(buf);
-        buf = '';
+        buf = head = '';
         if (gen === this.gen && !this.queue.length && !this.playing) this.#drained();
       },
       started,
@@ -114,9 +132,9 @@ export class Voice {
     if (this.playing) return;
     this.playing = true;
     while (gen === this.gen && this.queue.length) {
-      const bytes = await this.queue.shift();
+      const audio = await this.queue.shift();
       if (gen !== this.gen) return;
-      if (bytes) await this.#play(bytes, gen);
+      if (audio) await this.#play(audio, gen);
     }
     if (gen === this.gen) {
       this.playing = false;
@@ -124,12 +142,25 @@ export class Voice {
     }
   }
 
-  async #play(bytes, gen) {
+  /** MP3 bytes -> { buffer, start, duration } with the silent padding cut off. */
+  async #decode(bytes) {
+    this.ctx ||= new AudioContext();
+    const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const buffer = await this.ctx.decodeAudioData(data);
+    const ch = buffer.getChannelData(0);
+    let a = 0;
+    let b = ch.length - 1;
+    while (a < b && Math.abs(ch[a]) < SILENCE) a++;
+    while (b > a && Math.abs(ch[b]) < SILENCE) b--;
+    const rate = buffer.sampleRate;
+    const start = Math.max(0, a / rate - EDGE_PAD_S);
+    const end = Math.min(buffer.duration, b / rate + EDGE_PAD_S);
+    return { buffer, start, duration: Math.max(0, end - start) };
+  }
+
+  async #play({ buffer, start, duration }, gen) {
     try {
-      this.ctx ||= new AudioContext();
       if (this.ctx.state === 'suspended') await this.ctx.resume();
-      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      const audio = await this.ctx.decodeAudioData(data);
       if (gen !== this.gen) return;
 
       if (!this.analyser) {
@@ -139,11 +170,11 @@ export class Voice {
         this.samples = new Float32Array(this.analyser.fftSize);
       }
       const src = this.ctx.createBufferSource();
-      src.buffer = audio;
+      src.buffer = buffer;
       src.connect(this.analyser);
       this.source = src;
       const ended = new Promise((r) => (src.onended = r));
-      src.start();
+      src.start(0, start, duration);
       this.#setSpeaking(true);
       this.startedCb?.(true);
       this.startedCb = null;

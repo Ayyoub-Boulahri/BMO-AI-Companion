@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 
 const VOICE = process.env.BMO_VOICE || 'en-GB-MaisieNeural';
-const RATE = '+10%';
+const RATE = process.env.BMO_VOICE_RATE || '+25%';
 const PITCH = '+15Hz';
 
 // edge-tts is often installed in a conda/pip bin dir that isn't on Electron's PATH.
