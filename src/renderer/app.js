@@ -2,6 +2,8 @@
 import { Face, EMOTION_NAMES } from './face.js';
 import { Chat } from './chat.js';
 import { Voice } from './voice.js';
+import { Mic } from './mic.js';
+import { Sfx } from './sfx.js';
 import { buildMessages, StreamParser } from '../llm/personality.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,8 +16,10 @@ let decayTimer = null;
 let current = null; // in-flight LLM request { abort }
 let turn = 0; // bumped by every new line BMO starts, so stale lines don't schedule the decay
 
-const VOICE_CHAR_MS = 55; // typewriter pace while speaking, ~ edge-tts speed at +10%
+const VOICE_CHAR_MS = 48; // typewriter pace while speaking, ~ edge-tts speed at +25%
 const VOICE_WAIT_MS = 6000; // show the text anyway if the voice hasn't started by then
+
+const sfx = new Sfx();
 
 const voice = new Voice({
   onLevel: (rms) => face.mouthLevel(rms),
@@ -83,6 +87,7 @@ async function ask() {
   ++turn;
 
   if (!brain.ok && !(await refreshBrain()).ok) {
+    sfx.play('error');
     return bmoSays({
       emotion: 'sleepy',
       text: 'Zzz... BMO brain is not plugged in! Please start Ollama so BMO can think.',
@@ -97,6 +102,7 @@ async function ask() {
   let line = null; // { speech, typing } once the emotion tag has arrived
   let said = ''; // text already handed to the voice
   const begin = (emotion) => {
+    sfx.play('reply');
     face.setEmotion(emotion);
     line = startLine();
     stream = chat.stream(line.typing);
@@ -133,6 +139,7 @@ async function ask() {
     stream?.cancel();
     voice.stop();
     await refreshBrain();
+    sfx.play('error');
     await bmoSays({ emotion: 'confused', text: 'Uh oh. BMO brain made a funny noise and stopped. Can you say that again?' });
   } finally {
     if (current === req) current = null;
@@ -147,7 +154,10 @@ const chat = new Chat({
   bubble: $('bubble'),
   bubbleText: $('bubble-text'),
   log: $('log-list'),
-  onMessage: () => ask(),
+  onMessage: () => {
+    sfx.play('send');
+    ask();
+  },
 });
 
 // Poke BMO's screen
@@ -158,8 +168,122 @@ $('screen').addEventListener('click', () => {
     { emotion: 'confused', text: 'Hey! Why did you poke BMO?' },
     { emotion: 'love', text: 'Boop! BMO boops you back!' },
   ];
+  sfx.play('poke');
   bmoSays(pokes[Math.floor(Math.random() * pokes.length)]);
 });
+
+// ---------- push-to-talk (hold the mic button, or hold Space while the box is empty) ----------
+
+const MIN_TALK_S = 0.4; // shorter presses are treated as accidental
+const MIN_PEAK_RMS = 0.01; // quieter than this = nothing was said
+const MAX_TALK_MS = 30000;
+
+const micBtn = $('mic');
+const form = $('chat-form');
+const input = $('chat-input');
+const PLACEHOLDER = input.placeholder;
+const mic = new Mic({ onLevel: (rms) => micBtn.style.setProperty('--level', Math.min(1, rms * 12).toFixed(2)) });
+let ears = { ok: false, error: 'not checked yet' };
+let hearing = false; // recording or transcribing
+let talkTimer = null;
+
+async function refreshEars() {
+  try { ears = await window.bmo.stt.status(); } catch (err) { ears = { ok: false, error: err.message }; }
+  micBtn.classList.toggle('off', !ears.ok);
+  micBtn.title = ears.ok
+    ? `Hold to talk, or hold Space (${ears.ready ? ears.model : 'loading speech model...'})`
+    : `Speech recognition unavailable: ${ears.error}`;
+  return ears;
+}
+
+async function startTalking() {
+  if (hearing) return;
+  if (!ears.ok && !(await refreshEars()).ok) {
+    sfx.play('error');
+    return bmoSays({ emotion: 'sad', text: 'BMO ears are not working right now. You can type to BMO instead!' });
+  }
+  hearing = true;
+  // Talking to BMO interrupts whatever BMO was doing.
+  current?.abort();
+  current = null;
+  voice.stop();
+  chat.hideBubble();
+  ++turn;
+  clearTimeout(decayTimer);
+  face.setEmotion('curious');
+  form.classList.add('listening');
+  micBtn.classList.add('listening');
+  input.placeholder = 'Listening... let go to send';
+  try {
+    await mic.start();
+  } catch (err) {
+    console.warn('[BMO] microphone:', err);
+    stopTalkingUi();
+    hearing = false;
+    sfx.play('error');
+    return bmoSays({ emotion: 'confused', text: 'BMO cannot find a microphone! Is it plugged in?' });
+  }
+  if (!mic.recording) return; // released while the mic was opening (handled by stopTalking)
+  sfx.play('listenOn');
+  talkTimer = setTimeout(stopTalking, MAX_TALK_MS);
+}
+
+function stopTalkingUi() {
+  clearTimeout(talkTimer);
+  input.placeholder = PLACEHOLDER;
+  form.classList.remove('listening');
+  micBtn.classList.remove('listening');
+}
+
+async function stopTalking() {
+  if (!hearing || !form.classList.contains('listening')) return;
+  stopTalkingUi();
+  const pcm = mic.stop();
+  sfx.play('listenOff');
+  if (Mic.seconds(pcm) < MIN_TALK_S || Mic.peakRms(pcm) < MIN_PEAK_RMS) {
+    hearing = false;
+    face.setEmotion('happy');
+    return;
+  }
+  const t = turn;
+  face.setEmotion('thinking');
+  chat.thinking();
+  let text = '';
+  try {
+    text = (await window.bmo.stt.transcribe(pcm)).trim();
+  } catch (err) {
+    console.error('[BMO] speech recognition', err);
+    await refreshEars();
+  } finally {
+    hearing = false;
+  }
+  if (t !== turn) return; // something else happened meanwhile
+  if (!/[a-z0-9]/i.test(text)) {
+    chat.hideBubble();
+    return bmoSays({ emotion: 'confused', text: 'Hmm? BMO did not hear any words. Can you say it again?' });
+  }
+  input.value = text;
+  form.requestSubmit(); // same path as typing: shows in the log, then ask()
+}
+
+micBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  micBtn.setPointerCapture(e.pointerId);
+  startTalking();
+});
+micBtn.addEventListener('pointerup', stopTalking);
+micBtn.addEventListener('pointercancel', stopTalking);
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.ctrlKey || e.altKey || e.metaKey) return;
+  const typing = document.activeElement === input && input.value !== '';
+  const inOtherField = document.activeElement !== input && /^(INPUT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName);
+  if (typing || inOtherField) return;
+  e.preventDefault();
+  if (!e.repeat) startTalking();
+});
+window.addEventListener('keyup', (e) => { if (e.code === 'Space') stopTalking(); });
+window.addEventListener('blur', stopTalking); // released outside the window
 
 // ---------- chat log drawer (Ctrl+H) ----------
 
@@ -199,7 +323,20 @@ window.addEventListener('keydown', (e) => {
   if (k === 'e') { e.preventDefault(); toggleDev(); }
   if (k === 'h') { e.preventDefault(); toggleLog(); }
   if (k === 'm') { e.preventDefault(); toggleVoice(); }
+  if (k === 'b') { e.preventDefault(); toggleSfx(); }
 });
+
+// ---------- sound effects toggle (Ctrl+B) ----------
+
+const sfxBtn = $('sfx-toggle');
+const showSfx = () => { sfxBtn.textContent = sfx.enabled ? 'beeps: on' : 'beeps: off'; };
+function toggleSfx() {
+  sfx.setEnabled(!sfx.enabled);
+  showSfx();
+  sfx.play('send');
+}
+sfxBtn.addEventListener('click', toggleSfx);
+showSfx();
 
 // ---------- voice toggle (Ctrl+M) ----------
 
@@ -217,9 +354,13 @@ voiceBtn.addEventListener('click', toggleVoice);
 // expose for debugging in DevTools
 window.face = face;
 window.voice = voice;
+window.sfx = sfx;
 
 // ---------- boot ----------
+refreshEars();
+setTimeout(refreshEars, 15000); // the speech model takes a few seconds to load
 Promise.all([refreshBrain(), voice.init().then(showVoice)]).then(([b]) => {
+  sfx.play('boot');
   setTimeout(() => bmoSays(b.ok
     ? { emotion: 'excited', text: 'Hello! BMO is awake! Who wants to play video games?' }
     : { emotion: 'sleepy', text: 'BMO is awake... but BMO brain is still sleeping. Start Ollama to wake it up!' }), 400);

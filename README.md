@@ -8,8 +8,11 @@ A little desktop friend inspired by BMO. It has an animated face and talks throu
 
 ```bash
 ollama pull llama3.1:8b   # needs Ollama installed
+pip install edge-tts faster-whisper   # voice + push-to-talk (optional)
 npm install
 npm start
 ```
 
-Type to chat or click the screen to poke BMO. **Ctrl+M** turns BMO's voice on/off (needs [edge-tts](https://github.com/rany2/edge-tts) and internet), **Ctrl+H** opens the chat log and **Ctrl+E** shows the face states.
+Type to chat, hold **Space** (or the mic button) to talk, or click the screen to poke BMO. **Ctrl+M** turns BMO's voice on/off (needs [edge-tts](https://github.com/rany2/edge-tts) and internet), **Ctrl+B** turns the 8-bit beeps on/off, **Ctrl+H** opens the chat log and **Ctrl+E** shows the face states.
+
+How it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

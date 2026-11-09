@@ -11,6 +11,7 @@
   <header class="topbar">
     <span id="brain" class="brain">brain: …</span>
     <span class="topbar-right">
+      <button id="sfx-toggle" class="log-toggle" type="button" title="8-bit sound effects (Ctrl+B)">beeps: on</button>
       <button id="voice-toggle" class="log-toggle" type="button" title="BMO's voice (Ctrl+M)">voice: on</button>
       <button id="log-toggle" class="log-toggle" type="button" title="Chat log (Ctrl+H)">chat log</button>
     </span>
@@ -105,7 +106,10 @@
     </div>
 
     <form id="chat-form" class="chat-form" autocomplete="off">
-      <input id="chat-input" type="text" placeholder="Talk to BMO..." aria-label="Message BMO" />
+      <input id="chat-input" type="text" placeholder="Type, or hold Space to talk..." aria-label="Message BMO" />
+      <button id="mic" class="mic" type="button" aria-label="Hold to talk" title="Hold to talk, or hold Space">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+      </button>
       <button type="submit">Send</button>
     </form>
 

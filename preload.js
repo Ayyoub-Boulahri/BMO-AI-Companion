@@ -39,4 +39,11 @@ contextBridge.exposeInMainWorld('bmo', {
     /** -> Promise<Uint8Array> MP3 bytes */
     speak: (text) => ipcRenderer.invoke('tts:speak', text),
   },
+
+  stt: {
+    /** -> Promise<{ ok, ready, model?, error? }> */
+    status: () => ipcRenderer.invoke('stt:status'),
+    /** @param pcm Float32Array, mono 16 kHz -> Promise<string> */
+    transcribe: (pcm) => ipcRenderer.invoke('stt:transcribe', new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)),
+  },
 });
