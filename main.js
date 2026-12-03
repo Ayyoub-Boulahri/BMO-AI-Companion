@@ -8,6 +8,7 @@ const tts = require('./src/voice/tts');
 const stt = require('./src/voice/stt');
 const weather = require('./src/modules/weather');
 const music = require('./src/modules/music');
+const pc = require('./src/modules/pc');
 
 // Music reaches the renderer as bmo-media://local/<n> or bmo-media://deezer/<id>.
 // CORS headers let the renderer's WebAudio analyser read the samples (visualizer).
@@ -154,6 +155,28 @@ ipcMain.handle('weather:get', (_e, place) => weather.get(place ? String(place).s
 ipcMain.handle('weather:defaultCity', () => weather.defaultCity());
 ipcMain.handle('music:find', (_e, query) => music.find(String(query || '').slice(0, 120)));
 ipcMain.handle('music:status', () => music.status());
+
+// ---------- PC actions IPC ----------
+// Fixed actions only (see src/modules/pc.js); each resolves { ok, kind, label, ... } or { ok: false, error }.
+// pc:open what | pc:search query | pc:note text | pc:screenshot | pc:volume arg | pc:lock | pc:files folder
+const str = (v, max = 200) => String(v ?? '').slice(0, max);
+const safe = (fn) => async (...args) => {
+  try { return await fn(...args); } catch (err) { console.warn('[BMO] pc action failed:', err.message); return { ok: false, error: err.message }; }
+};
+ipcMain.handle('pc:open', safe((_e, what) => pc.open(str(what))));
+ipcMain.handle('pc:search', safe((_e, q) => pc.search(str(q))));
+ipcMain.handle('pc:note', safe((_e, text) => pc.note(str(text, 500))));
+ipcMain.handle('pc:screenshot', safe(() => pc.screenshot(win?.getBounds())));
+ipcMain.handle('pc:volume', safe((_e, arg) => pc.volume(str(arg, 30))));
+ipcMain.handle('pc:lock', safe(() => pc.lock()));
+ipcMain.handle('pc:files', safe((_e, folder) => pc.files(str(folder, 60))));
+ipcMain.handle('pc:reveal', safe((_e, file) => {
+  // only files BMO made itself (notes, screenshots)
+  const f = path.resolve(str(file, 500));
+  if (!f.startsWith(pc.BMO_DIR) && !f.includes(`${path.sep}BMO Screenshots${path.sep}`)) return { ok: false, error: 'not allowed' };
+  require('electron').shell.showItemInFolder(f);
+  return { ok: true };
+}));
 
 async function serveMedia(request) {
   const target = music.resolve(request.url);

@@ -59,6 +59,18 @@ contextBridge.exposeInMainWorld('bmo', {
     status: () => ipcRenderer.invoke('music:status'),
   },
 
+  pc: {
+    /** Each -> Promise<{ ok, kind, label, ... } | { ok: false, error }> */
+    open: (what) => ipcRenderer.invoke('pc:open', what),
+    search: (query) => ipcRenderer.invoke('pc:search', query),
+    note: (text) => ipcRenderer.invoke('pc:note', text),
+    screenshot: () => ipcRenderer.invoke('pc:screenshot'),
+    volume: (arg) => ipcRenderer.invoke('pc:volume', arg),
+    lock: () => ipcRenderer.invoke('pc:lock'),
+    files: (folder) => ipcRenderer.invoke('pc:files', folder),
+    reveal: (file) => ipcRenderer.invoke('pc:reveal', file),
+  },
+
   settings: {
     /** -> Promise<{ name, model, voice, rate, closeToTray, voices: [{id, label}], modelForced }> */
     get: () => ipcRenderer.invoke('settings:get'),

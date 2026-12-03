@@ -1,0 +1,291 @@
+// PC actions (runs in MAIN): open apps / folders / websites, web search, notes,
+// screenshots, volume, lock screen, list a folder. Only these fixed actions exist:
+// BMO never runs a command the model wrote. Apps come from the installed .desktop
+// entries, folders from a fixed list, URLs are http(s) only.
+const { app, shell, desktopCapturer, screen } = require('electron');
+const { execFile, spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const HOME = os.homedir();
+const BMO_DIR = path.join(HOME, 'BMO'); // BMO's own folder: notes go here
+const NOTES = path.join(BMO_DIR, 'notes.md');
+const SEARCH_URL = process.env.BMO_SEARCH_URL || 'https://www.google.com/search?q=';
+
+// Entries that end the session or change the system are never launched ("open windows"
+// must not match "Reboot to Windows").
+const DANGER_RE = /\b(reboot|shutdown|shut down|poweroff|power off|halt|log ?out|logoff|sign out|suspend|hibernate|restart|uninstall|remove|format)\b/i;
+
+const run = (cmd, args, timeout = 5000) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { timeout }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout.trim())));
+});
+
+const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+
+// ---------- folders ----------
+
+function folders() {
+  const get = (k) => { try { return app.getPath(k); } catch { return null; } };
+  return {
+    home: HOME,
+    desktop: get('desktop'),
+    documents: get('documents'),
+    downloads: get('downloads'),
+    music: get('music'),
+    pictures: get('pictures'),
+    photos: get('pictures'),
+    videos: get('videos'),
+    notes: BMO_DIR,
+    bmo: BMO_DIR,
+  };
+}
+
+/** "my downloads folder" -> ['downloads', '/home/x/Downloads'] or null */
+function findFolder(query) {
+  const q = norm(query).replace(/\b(my|the|folder|directory|dir)\b/g, '').trim().replace(/s$/, '');
+  for (const [name, dir] of Object.entries(folders())) {
+    if (dir && (q === name || q === name.replace(/s$/, ''))) return [name, dir];
+  }
+  return null;
+}
+
+// ---------- websites ----------
+
+const SITES = {
+  youtube: 'https://www.youtube.com', gmail: 'https://mail.google.com', 'google maps': 'https://maps.google.com',
+  maps: 'https://maps.google.com', google: 'https://www.google.com', github: 'https://github.com',
+  wikipedia: 'https://www.wikipedia.org', netflix: 'https://www.netflix.com', reddit: 'https://www.reddit.com',
+  twitter: 'https://x.com', x: 'https://x.com', instagram: 'https://www.instagram.com', facebook: 'https://www.facebook.com',
+  linkedin: 'https://www.linkedin.com', amazon: 'https://www.amazon.com', 'whatsapp web': 'https://web.whatsapp.com',
+  whatsapp: 'https://web.whatsapp.com', twitch: 'https://www.twitch.tv', 'google drive': 'https://drive.google.com',
+  drive: 'https://drive.google.com', 'google calendar': 'https://calendar.google.com', calendar: 'https://calendar.google.com',
+  claude: 'https://claude.ai', chatgpt: 'https://chatgpt.com', deezer: 'https://www.deezer.com', spotify: 'https://open.spotify.com',
+};
+
+/** "youtube" / "the youtube website" / "lemonde.fr" -> URL, else null */
+function findSite(query) {
+  const q = norm(query).replace(/\b(the|website|site|web site|page|in the browser|in my browser)\b/g, '').trim();
+  if (SITES[q]) return SITES[q];
+  const raw = String(query).trim().replace(/[.!?,]+$/, '');
+  if (/^https?:\/\/[^\s]+$/i.test(raw)) return raw;
+  if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(\/[^\s]*)?$/i.test(raw)) return `https://${raw}`;
+  return null;
+}
+
+// ---------- installed apps (.desktop entries) ----------
+
+const APP_DIRS = [
+  path.join(HOME, '.local/share/applications'),
+  '/usr/local/share/applications',
+  '/usr/share/applications',
+  path.join(HOME, '.local/share/flatpak/exports/share/applications'),
+  '/var/lib/flatpak/exports/share/applications',
+  '/var/lib/snapd/desktop/applications',
+];
+let appCache = null;
+let appCacheAt = 0;
+
+function parseDesktop(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  const main = text.split(/^\[/m).find((s) => s.startsWith('Desktop Entry]'));
+  if (!main) return null;
+  const field = (k) => main.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1]?.trim() || '';
+  if (field('Type') !== 'Application' || /true/i.test(field('NoDisplay')) || /true/i.test(field('Hidden'))) return null;
+  const name = field('Name');
+  if (!name || !field('Exec')) return null;
+  if (DANGER_RE.test(name) || DANGER_RE.test(field('Exec')) || DANGER_RE.test(path.basename(file))) return null;
+  return {
+    id: path.basename(file, '.desktop'),
+    file,
+    name,
+    generic: field('GenericName'),
+    keywords: field('Keywords').split(';').filter(Boolean),
+  };
+}
+
+function listApps() {
+  if (appCache && Date.now() - appCacheAt < 5 * 60 * 1000) return appCache;
+  const seen = new Set();
+  const apps = [];
+  for (const dir of APP_DIRS) {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.desktop')); } catch { continue; }
+    for (const f of files) {
+      if (seen.has(f)) continue; // user entries override system ones
+      seen.add(f);
+      const a = parseDesktop(path.join(dir, f));
+      if (a) apps.push(a);
+    }
+  }
+  appCache = apps;
+  appCacheAt = Date.now();
+  return apps;
+}
+
+/** Best app for "firefox" / "the terminal" / "vs code", or null. */
+async function findApp(query) {
+  let q = norm(query).replace(/\b(the|app|application|program|my)\b/g, '').replace(/\s+/g, ' ').trim();
+  if (!q) return null;
+  const apps = listApps();
+  if (/^(browser|web browser|internet)$/.test(q)) {
+    const id = await run('xdg-settings', ['get', 'default-web-browser']).catch(() => '');
+    const hit = apps.find((a) => `${a.id}.desktop` === id);
+    if (hit) return hit;
+  }
+  if (/^(vs ?code|visual studio code)$/.test(q)) q = 'visual studio code';
+  if (/^(file manager|file explorer|explorer|nemo)$/.test(q)) q = 'files';
+  if (/^(settings|system settings|control panel|preferences)$/.test(q)) q = 'system settings';
+  const score = (a) => {
+    const n = norm(a.name);
+    const words = n.split(' ');
+    if (n === q || norm(a.id) === q || a.id.toLowerCase().endsWith(`.${q.replace(/ /g, '')}`)) return 100;
+    if (n.startsWith(`${q} `) || words.includes(q)) return 80 - n.length / 100;
+    if (norm(a.generic) === q) return 60;
+    if (q.length >= 4 && n.includes(q)) return 50;
+    if (q.length >= 4 && norm(a.id).includes(q.replace(/ /g, ''))) return 45;
+    if (a.keywords.some((k) => norm(k) === q)) return 30;
+    if (q.length >= 4 && norm(a.generic).includes(q)) return 20;
+    return 0;
+  };
+  let best = null;
+  let bestScore = 0;
+  for (const a of apps) {
+    const s = score(a);
+    if (s > bestScore) { best = a; bestScore = s; }
+  }
+  return best;
+}
+
+async function launch(a) {
+  try {
+    await run('gtk-launch', [a.id]);
+  } catch {
+    // gtk-launch only knows entries on the XDG data path; gio takes the file itself
+    const child = spawn('gio', ['launch', a.file], { detached: true, stdio: 'ignore' });
+    child.unref();
+  }
+}
+
+// ---------- actions ----------
+
+/** Open a folder, an app or a website. -> { ok, kind, label } | { ok: false, error } */
+async function open(query) {
+  query = String(query || '').trim();
+  if (!query) return { ok: false, error: 'nothing to open' };
+  const folder = findFolder(query);
+  if (folder) {
+    if (folder[1] === BMO_DIR) fs.mkdirSync(BMO_DIR, { recursive: true });
+    const err = await shell.openPath(folder[1]);
+    return err ? { ok: false, error: err } : { ok: true, kind: 'folder', label: path.basename(folder[1]) || folder[1] };
+  }
+  const exact = SITES[norm(query)];
+  const a = exact ? null : await findApp(query);
+  if (a) {
+    await launch(a);
+    return { ok: true, kind: 'app', label: a.name };
+  }
+  const url = exact || findSite(query);
+  if (url) {
+    await shell.openExternal(url);
+    return { ok: true, kind: 'url', label: new URL(url).hostname.replace(/^www\./, '') };
+  }
+  return { ok: false, error: 'not found' };
+}
+
+async function search(query) {
+  query = String(query || '').trim();
+  if (!query) return { ok: false, error: 'nothing to search' };
+  await shell.openExternal(SEARCH_URL + encodeURIComponent(query));
+  return { ok: true, kind: 'search', label: query };
+}
+
+/** Append a line to ~/BMO/notes.md (BMO's own folder; nothing is ever overwritten). */
+function note(text) {
+  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (!text) return { ok: false, error: 'empty note' };
+  fs.mkdirSync(BMO_DIR, { recursive: true });
+  if (!fs.existsSync(NOTES)) fs.writeFileSync(NOTES, '# BMO notes\n\n');
+  const d = new Date();
+  const stamp = `${d.toISOString().slice(0, 10)} ${d.toTimeString().slice(0, 5)}`;
+  fs.appendFileSync(NOTES, `- ${stamp} — ${text}\n`);
+  return { ok: true, kind: 'note', label: text, path: NOTES };
+}
+
+/** Screenshot of the screen BMO is on -> ~/Pictures/BMO Screenshots/. */
+async function screenshot(bounds) {
+  const display = bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
+  const { width, height } = display.size;
+  const f = display.scaleFactor || 1;
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: width * f, height: height * f } });
+  const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+  if (!src || src.thumbnail.isEmpty()) return { ok: false, error: 'could not capture the screen' };
+  let pictures;
+  try { pictures = app.getPath('pictures'); } catch { pictures = HOME; }
+  const dir = path.join(pictures, 'BMO Screenshots');
+  fs.mkdirSync(dir, { recursive: true });
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const name = `screenshot-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, src.thumbnail.toPNG());
+  return { ok: true, kind: 'screenshot', label: name, path: file };
+}
+
+/** "50" / "up" / "down" / "mute" / "unmute" -> { ok, level, muted } */
+async function volume(arg) {
+  const a = norm(arg);
+  const sink = '@DEFAULT_SINK@';
+  const n = parseInt(a, 10);
+  // Order matters: "unmute" contains "mute", "quieter" contains "quiet".
+  if (Number.isFinite(n) && n >= 0 && n <= 150) await run('pactl', ['set-sink-volume', sink, `${n}%`]);
+  else if (/unmute/.test(a)) await run('pactl', ['set-sink-mute', sink, '0']);
+  else if (/\b(up|louder|more|raise|increase|higher)\b/.test(a)) await run('pactl', ['set-sink-volume', sink, '+10%']);
+  else if (/\b(down|lower|quieter|less|decrease|softer)\b/.test(a)) await run('pactl', ['set-sink-volume', sink, '-10%']);
+  else if (/\b(mute|silence|off)\b/.test(a)) await run('pactl', ['set-sink-mute', sink, '1']);
+  else return { ok: false, error: 'unknown volume' };
+  if (!/\b(mute|silence|off)\b/.test(a) || /unmute/.test(a)) await run('pactl', ['set-sink-mute', sink, '0']); // a volume change unmutes
+  const level = parseInt((await run('pactl', ['get-sink-volume', sink])).match(/(\d+)%/)?.[1] || '0', 10);
+  // Never leave it painfully loud.
+  if (level > 150) await run('pactl', ['set-sink-volume', sink, '150%']);
+  const muted = /yes/.test(await run('pactl', ['get-sink-mute', sink]));
+  return { ok: true, kind: 'volume', level: Math.min(level, 150), muted, label: muted ? 'muted' : `${Math.min(level, 150)}%` };
+}
+
+async function lock() {
+  const tries = [['cinnamon-screensaver-command', ['-l']], ['loginctl', ['lock-session']], ['xdg-screensaver', ['lock']]];
+  for (const [cmd, args] of tries) {
+    try { await run(cmd, args); return { ok: true, kind: 'lock', label: 'screen locked' }; } catch { /* next */ }
+  }
+  return { ok: false, error: 'could not lock the screen' };
+}
+
+/** The most recent files of a known folder (names only). */
+function files(query) {
+  const folder = findFolder(query || 'downloads');
+  if (!folder) return { ok: false, error: 'unknown folder' };
+  let entries = [];
+  try {
+    entries = fs.readdirSync(folder[1], { withFileTypes: true })
+      .filter((e) => !e.name.startsWith('.'))
+      .map((e) => {
+        let mtime = 0;
+        try { mtime = fs.statSync(path.join(folder[1], e.name)).mtimeMs; } catch { /* gone */ }
+        return { name: e.name, dir: e.isDirectory(), mtime };
+      });
+  } catch (err) {
+    return { ok: false, error: err.code === 'ENOENT' ? 'folder does not exist' : err.message };
+  }
+  entries.sort((a, b) => b.mtime - a.mtime);
+  return {
+    ok: true,
+    kind: 'files',
+    label: path.basename(folder[1]),
+    folder: folder[0],
+    count: entries.length,
+    recent: entries.slice(0, 8).map((e) => (e.dir ? `${e.name}/` : e.name)),
+  };
+}
+
+module.exports = { open, search, note, screenshot, volume, lock, files, findApp, findFolder, findSite, BMO_DIR };

@@ -1,4 +1,4 @@
-// BMO's modules (Phase 4): music, weather, timer/alarm, singing.
+// BMO's modules: music, weather, timer/alarm, singing, and actions on the computer.
 // app.js routes the LLM's [ACTION:name:arg] tags here and adds context() to the prompt.
 import { Player } from './player.js';
 import { Timer, clock, parseSeconds } from './timer.js';
@@ -247,6 +247,90 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
     setTimeout(() => { if (!player.playing) screen.classList.remove('dancing'); }, ms);
   }
 
+  // ---------- computer (src/modules/pc.js in main) ----------
+
+  const PC_CARD_MS = 6000;
+  let pcTimer = null;
+
+  /** Small card top-left: what BMO just did. Notes and screenshots open their folder when clicked. */
+  function pcCard({ kind, title, label, file, bad = false }) {
+    const card = $('pc-card');
+    $('pc-icon').innerHTML = PC_ICONS[kind] || PC_ICONS.app;
+    $('pc-title').textContent = title;
+    $('pc-label').textContent = label || '';
+    card.title = file ? 'Show in folder' : label || '';
+    card.classList.toggle('clickable', !!file);
+    card.classList.toggle('bad', bad);
+    card.onclick = file ? (e) => { e.stopPropagation(); window.bmo.pc.reveal(file); } : null;
+    card.hidden = false;
+    clearTimeout(pcTimer);
+    pcTimer = setTimeout(() => { card.hidden = true; }, PC_CARD_MS);
+  }
+
+  /** Runs one PC action; on failure BMO says why once it has finished talking. */
+  async function pcAction(name, arg, t, finished) {
+    const call = {
+      open: () => window.bmo.pc.open(arg),
+      search_web: () => window.bmo.pc.search(arg),
+      take_note: () => window.bmo.pc.note(arg),
+      volume: () => window.bmo.pc.volume(arg),
+    }[name];
+    let res;
+    try { res = await call(); } catch (err) { res = { ok: false, error: err.message }; }
+    if (res.ok) {
+      const titles = { app: 'Opened', folder: 'Opened folder', url: 'Opened', search: 'Searching', note: 'Note saved', volume: 'Volume' };
+      return pcCard({ kind: res.kind, title: titles[res.kind] || 'Done', label: res.label, file: res.kind === 'note' ? res.path : null });
+    }
+    await finished;
+    if (t !== turn()) return;
+    sfx.play('error');
+    const lines = {
+      open: { emotion: 'confused', text: `BMO looked all over the computer but cannot find ${arg || 'that'}. Is it installed?` },
+      search_web: { emotion: 'sad', text: 'Hmm, BMO could not open the browser to search.' },
+      take_note: { emotion: 'sad', text: 'Oh no, BMO could not write in the notebook!' },
+      volume: { emotion: 'confused', text: 'BMO tried to turn the knob, but the computer sound did not listen.' },
+    };
+    return bmoSays(lines[name]);
+  }
+
+  async function screenshot(t, finished) {
+    await finished; // "say cheese" first
+    if (t !== turn()) return;
+    const res = await window.bmo.pc.screenshot().catch((err) => ({ ok: false, error: err.message }));
+    if (!res.ok) {
+      sfx.play('error');
+      return bmoSays({ emotion: 'sad', text: 'BMO tried to take a picture, but the screen was too shy.' });
+    }
+    sfx.play('shutter');
+    const flash = $('flash');
+    flash.hidden = false;
+    setTimeout(() => { flash.hidden = true; }, 450);
+    face.setEmotion('proud');
+    pcCard({ kind: 'screenshot', title: 'Screenshot saved', label: res.label, file: res.path });
+  }
+
+  async function lockScreen(t, finished) {
+    await finished; // let BMO say goodbye first
+    if (t !== turn()) return;
+    await new Promise((r) => setTimeout(r, 600));
+    const res = await window.bmo.pc.lock().catch((err) => ({ ok: false, error: err.message }));
+    if (!res.ok) bmoSays({ emotion: 'confused', text: 'BMO pressed the lock button, but nothing happened.' });
+    else face.setEmotion('sleepy');
+  }
+
+  async function listFiles(folder, t, finished) {
+    const res = await window.bmo.pc.files(folder || 'downloads').catch((err) => ({ ok: false, error: err.message }));
+    await finished;
+    if (t !== turn()) return;
+    if (!res.ok) return bmoSays({ emotion: 'confused', text: `BMO cannot find a folder called ${folder}.` });
+    pcCard({ kind: 'folder', title: res.label, label: `${res.count} item${res.count === 1 ? '' : 's'}` });
+    return ask({
+      note: `BMO just looked in your friend's ${res.label} folder: ${res.count} items. `
+        + (res.recent.length ? `The newest ones are: ${res.recent.join(', ')}. ` : 'It is empty. ')
+        + 'Tell your friend what BMO found in 1 or 2 short sentences (mention a few names, no full list). Do not add an action tag.',
+    });
+  }
+
   // ---------- public ----------
 
   refreshWeather();
@@ -276,6 +360,11 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
         case 'set_alarm': return setAlarm(arg, t, finished);
         case 'stop_timer': stopRinging(); return timer.clear();
         case 'sing': return sing(t, finished);
+        case 'open': case 'search_web': case 'take_note': case 'volume':
+          return arg ? pcAction(name, arg, t, finished) : undefined;
+        case 'screenshot': return screenshot(t, finished);
+        case 'lock_screen': return lockScreen(t, finished);
+        case 'list_files': return listFiles(arg, t, finished);
         default: return undefined;
       }
     },
@@ -340,3 +429,14 @@ function weatherIcon(kind, isDay) {
   }
 }
 
+/** 24x24 line icons for the PC card. */
+const PC_ICONS = {
+  app: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M6 6h.01M8.5 6h.01"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  url: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+  note: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
+  screenshot: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  volume: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+};

@@ -44,6 +44,7 @@ flowchart LR
     wx["modules/weather.js"]
     mus["modules/music.js<br/>+ bmo-media:// protocol"]
     set["settings.js<br/>settings.json"]
+    pcm["modules/pc.js<br/>apps, folders, notes,<br/>screenshot, volume, lock"]
     tray["tray icon"]
     set --> tts
     set --> ollama
@@ -56,6 +57,7 @@ flowchart LR
   wx -->|HTTPS| OM[("Open-Meteo")]
   mus -->|HTTPS| DZ[("Deezer previews")]
   mus -->|reads| MF[("~/Music")]
+  pcm -->|gtk-launch, pactl,<br/>screensaver, browser| PC[["your computer"]]
 ```
 
 ## One message, start to finish
@@ -109,6 +111,16 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:set_location:Paris]` | remembers your city |
 | `[ACTION:set_timer:300]` / `[ACTION:set_alarm:07:30]` / `[ACTION:stop_timer]` | countdown on the screen, rings at the end |
 | `[ACTION:sing]` | BMO plays a little 8-bit melody and dances |
+| `[ACTION:open:firefox]` | opens a folder (downloads, documents...), an installed app, or a website (youtube, github.com...) |
+| `[ACTION:search_web:pizza in Lyon]` | web search in your browser |
+| `[ACTION:take_note:buy milk]` | adds a line to `~/BMO/notes.md` |
+| `[ACTION:screenshot]` | saves the screen to `~/Pictures/BMO Screenshots/` (after BMO says cheese) |
+| `[ACTION:volume:up]` | volume up/down/mute/unmute or a number (pactl) |
+| `[ACTION:lock_screen]` | locks the computer once BMO has said goodbye |
+| `[ACTION:list_files:downloads]` | reads the newest file names, BMO comments in a second reply |
+
+The computer actions are a fixed list in `src/modules/pc.js`: BMO never runs a command the model wrote,
+can't delete or install anything, and app entries that reboot, shut down or log out are never launched.
 
 ## Settings and the tray
 

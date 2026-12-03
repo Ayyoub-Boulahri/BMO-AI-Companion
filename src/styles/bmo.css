@@ -152,6 +152,20 @@ html, body {
 .wx-icon .flake { fill: #fff; stroke: #6f8f88; stroke-width: 1; }
 .wx-icon .bolt { fill: var(--yellow); stroke: #b8901a; stroke-width: 1; }
 .wx-icon .fog { stroke: #6f8f88; stroke-width: 2.4; stroke-linecap: round; }
+.pc-card {
+  display: flex; align-items: center; gap: 6px; padding: 4px 9px 4px 6px; max-width: 62%;
+  background: rgba(255, 255, 255, 0.6); border: 2px solid var(--body-dark); border-radius: 10px;
+  color: var(--ink); animation: pop-in 0.25s ease-out; pointer-events: auto;
+}
+.pc-card[hidden], .flash[hidden] { display: none; }
+.pc-card.clickable { cursor: pointer; }
+.pc-card.bad { border-color: var(--red); }
+.pc-icon { width: 26px; height: 26px; flex: none; fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pc-text { display: grid; line-height: 1.2; font-size: 10px; min-width: 0; }
+.pc-text b { font-size: 12px; }
+.pc-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flash { position: absolute; inset: 0; background: #fff; pointer-events: none; animation: flash 0.45s ease-out forwards; z-index: 2; }
+@keyframes flash { from { opacity: 0.95; } to { opacity: 0; } }
 .timer-chip {
   margin-left: auto; padding: 3px 8px; border-radius: 8px; background: var(--ink); color: var(--screen);
   font: 700 13px/1.2 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: 0.5px;

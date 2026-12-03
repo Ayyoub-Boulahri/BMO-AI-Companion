@@ -14,6 +14,14 @@ export const ACTIONS = {
   stop_timer: null,
   set_location: 'city',
   sing: null,
+  // on the computer (src/modules/pc.js)
+  open: 'app, folder or website',
+  search_web: 'what to search',
+  take_note: 'the note',
+  screenshot: null,
+  volume: '0-100, up, down, mute or unmute',
+  lock_screen: null,
+  list_files: 'folder',
 };
 
 const HISTORY_TURNS = 12; // messages sent back to the model
@@ -63,6 +71,15 @@ ACTIONS: BMO can do things. ONLY when your friend asks BMO to do one of these, a
 [ACTION:set_location:CITY] when your friend tells BMO which city they live in
 [ACTION:sing] ONLY when your friend uses the word "sing": write a tiny cute song in the reply, BMO will play a melody after it
 "Play a song", "put on a song", "start the music" or "can you play music?" means REAL music: use play_music, do not sing and do not ask what kind
+BMO lives on your friend's computer and can also do these things on it:
+[ACTION:open:WHAT] open an app, a folder or a website, like [ACTION:open:firefox], [ACTION:open:downloads] or [ACTION:open:youtube]
+[ACTION:search_web:WHAT] search the internet in the browser, like [ACTION:search_web:best pizza in Lyon]
+[ACTION:take_note:TEXT] write TEXT in BMO's notebook when your friend asks BMO to note or write something down
+[ACTION:screenshot] take a picture of the screen
+[ACTION:volume:LEVEL] change the computer's volume: a number from 0 to 100, or up, down, mute, unmute
+[ACTION:lock_screen] lock the computer
+[ACTION:list_files:FOLDER] look at the newest files in a folder like downloads, documents or desktop (BMO does not know them yet, so only say BMO will look)
+BMO cannot do anything else on the computer (no deleting, no installing, no commands). If asked, say BMO cannot do that yet.
 
 EXAMPLES:
 User: What's 2+2?
@@ -85,6 +102,12 @@ User: How is the weather?
 
 User: I live in Lyon
 [EMOTION:excited] Lyon! BMO will remember that! [ACTION:set_location:Lyon]
+
+User: Open Firefox
+[EMOTION:excited] Beep boop! BMO is opening Firefox for you! [ACTION:open:firefox]
+
+User: Write down that I need to buy milk
+[EMOTION:proud] BMO wrote it in the notebook! [ACTION:take_note:buy milk]
 
 User: What is the capital of Japan?
 [EMOTION:excited] Ooh, BMO knows! It is Tokyo! BMO wants to visit Tokyo and play all the arcade games!
@@ -250,7 +273,55 @@ const NEEDS = {
   play_music: /\b(play|put on|music|song|songs|tune|tunes|track|listen|playlist|blast|jazz|rock|pop|dance|radio)\b/i,
   set_timer: /\b(timer|minute|minutes|second|seconds|hour|hours|remind|count|countdown)\b/i,
   set_alarm: /\b(alarm|wake|remind|o'?clock|\d{1,2}[:h]\d{2}|\d{1,2}\s*(am|pm))\b/i,
+  open: /\b(open|launch|start|run|go to|show me|bring up|pull up)\b/i,
+  search_web: /\b(search|google|look up|look for|find)\b/i,
+  take_note: /\b(note|notes|write|jot|notebook|remember)\b/i,
+  screenshot: /\b(screenshot|screen ?shot|screen ?cap|capture|picture of (my|the) screen)\b/i,
+  volume: /\b(volume|louder|quieter|softer|mute|unmute|sound)\b/i,
+  lock_screen: /\block\b/i,
+  list_files: /\b(files?|folder|downloads?|documents?|desktop|what'?s in|what is in)\b/i,
 };
+
+// Computer actions from the friend's own words, when the model forgot the tag.
+const OPEN_RE = /^(?:(?:hey |ok |okay )?bmo[,!]?\s+)?(?:(?:can|could|would) you\s+|please\s+)*(?:open|launch)\s+(?:up\s+)?(?:the\s+|my\s+)?(.{2,40}?)\s*(?:app|application|for me|please|now)?\s*[.!?]*$/i;
+const SEARCH_RE = /\b(?:search|google|look up)\s+(?:the (?:web|internet) for\s+|on google for\s+|for\s+)?(.{2,120}?)\s*(?:on (?:the )?(?:web|internet|google)|for me|please)?\s*[.!?]*$/i;
+const NOTE_RE = /\b(?:take a note|make a note|add a note|note down|write down|jot down|note that|write that down)\b\s*(?:that|this)?[:,]?\s*(.{2,300}?)\s*[.!]*$/i;
+const SCREENSHOT_RE = /\b(take|grab|make|snap|capture)\b.*\b(screenshot|screen ?shot|picture of (my|the) screen)\b|^\s*screenshot\b/i;
+const LOCK_RE = /\block (?:my |the )?(?:screen|computer|pc|laptop|session)\b/i;
+const VOLUME_RE = /\b(?:turn|set|put)\b.*\b(?:volume|sound)\b|\bvolume\b.*\b(?:up|down|\d{1,3})\b|\b(?:louder|quieter|unmute|mute)\b/i;
+const FILES_RE = /\bwhat(?:'?s| is| are)(?: the(?: newest| latest| new)? files)? in my (downloads?|documents?|desktop|pictures?|music|videos?)\b|\b(?:list|check) (?:the files in )?my (downloads?|documents?|desktop)\b/i;
+
+function volumeArg(text) {
+  const n = text.match(/\b(\d{1,3})\s*(?:%|percent)?/);
+  if (n && /\b(volume|sound)\b/i.test(text)) return n[1];
+  if (/\bunmute\b/i.test(text)) return 'unmute';
+  if (/\bmute\b/i.test(text)) return 'mute';
+  if (/\b(up|louder|higher|increase|raise)\b/i.test(text)) return 'up';
+  if (/\b(down|quieter|softer|lower|decrease)\b/i.test(text)) return 'down';
+  return '';
+}
+
+/** A computer action clearly asked for in the friend's words, or null. */
+function pcFromText(text) {
+  const t = text.trim();
+  if (SCREENSHOT_RE.test(t)) return { name: 'screenshot', arg: '' };
+  if (LOCK_RE.test(t)) return { name: 'lock_screen', arg: '' };
+  const note = t.match(NOTE_RE);
+  if (note) return { name: 'take_note', arg: note[1] };
+  if (VOLUME_RE.test(t) && !/\b(music|song|voice)\b/i.test(t)) {
+    const arg = volumeArg(t);
+    if (arg) return { name: 'volume', arg };
+  }
+  const files = t.match(FILES_RE);
+  if (files) return { name: 'list_files', arg: files[1] || files[2] };
+  const open = t.match(OPEN_RE);
+  if (open && open[1].split(/\s+/).length <= 4 && !/\b(timer|alarm|game|music|song|door|window|eyes?|mind|heart|mouth)\b/i.test(open[1])) {
+    return { name: 'open', arg: open[1] };
+  }
+  const search = t.match(SEARCH_RE);
+  if (search) return { name: 'search_web', arg: search[1] };
+  return null;
+}
 
 /**
  * Final action for a reply to `userText`: drops implausible actions and fills in
@@ -262,6 +333,11 @@ const NEEDS = {
 export function checkAction(action, userText, { musicPlaying = false, timerActive = false } = {}) {
   if (!userText) return null; // follow-ups and idle comments never trigger actions (they still try)
   if (action && NEEDS[action.name] && !NEEDS[action.name].test(userText)) action = null;
+  if (action && /^(open|search_web|take_note|volume)$/.test(action.name) && !action.arg) {
+    const fromText = pcFromText(userText); // the model forgot the value: take it from the friend's words
+    action = fromText?.name === action.name ? fromText : null;
+  }
+  if (action?.name === 'list_files' && OPEN_RE.test(userText)) action = pcFromText(userText); // "open my downloads"
   // "play as it was" / "play a song" / "start the music": real music, searched with the friend's
   // own words (the model drops titles: "As It Was by Harry Styles" became just "Harry Styles").
   const wantsMusic = !/\bsing/i.test(userText) && !GAME_RE.test(userText)
@@ -273,6 +349,8 @@ export function checkAction(action, userText, { musicPlaying = false, timerActiv
   if (action?.name === 'show_weather' && !action.arg) return { name: 'show_weather', arg: weatherPlace(userText) }; // model dropped the city
   if (action) return action;
   if (/\bsing\b/i.test(userText)) return { name: 'sing', arg: '' }; // lyrics came without the tag
+  const pcAction = pcFromText(userText);
+  if (pcAction) return pcAction;
   if (isWeatherQuestion(userText)) return { name: 'show_weather', arg: weatherPlace(userText) };
   if (musicPlaying && STOP_MUSIC_RE.test(userText)) return { name: 'stop_music', arg: '' };
   if (timerActive && STOP_TIMER_RE.test(userText)) return { name: 'stop_timer', arg: '' };

@@ -17,6 +17,7 @@ const SOUNDS = {
   blip: [['C6', 0.025]], // boot loading bar
   chop: [[1500, 0.08, 'square', 220], [0, 0.03], [130, 0.16, 'square', 40]], // whoosh... thud
   mirror: [['C6', 0.06, 'triangle'], ['E6', 0.06, 'triangle'], ['G6', 0.06, 'triangle'], ['C7', 0.16, 'triangle']],
+  shutter: [[2200, 0.03, 'square', 900], [0, 0.04], [1600, 0.05, 'square', 500]],
   mystery: [['E4', 0.18, 'triangle'], ['G4', 0.18, 'triangle'], ['A#4', 0.18, 'triangle'], ['A4', 0.45, 'triangle']],
   poke: [[500, 0.06, 'square', 1100]],
   send: [['A5', 0.04], ['E6', 0.06]],
