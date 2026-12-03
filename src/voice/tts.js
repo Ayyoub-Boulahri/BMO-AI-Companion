@@ -3,9 +3,9 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const settings = require('../settings');
 
-const VOICE = process.env.BMO_VOICE || 'en-GB-MaisieNeural';
-const RATE = process.env.BMO_VOICE_RATE || '+25%';
+// Voice and speed come from the settings (defaults: BMO_VOICE / BMO_VOICE_RATE).
 const PITCH = '+15Hz';
 
 // edge-tts is often installed in a conda/pip bin dir that isn't on Electron's PATH.
@@ -29,14 +29,16 @@ const bin = findEdgeTts();
 let counter = 0;
 
 function status() {
-  return bin ? { ok: true, voice: VOICE } : { ok: false, error: 'edge-tts not found (pip install edge-tts)' };
+  const { voice, rate } = settings.get();
+  return bin ? { ok: true, voice, rate } : { ok: false, error: 'edge-tts not found (pip install edge-tts)' };
 }
 
 /** Synthesize one line. Resolves with the MP3 bytes (Buffer). */
 function speak(text) {
   if (!bin) return Promise.reject(new Error('edge-tts not found'));
   const out = path.join(os.tmpdir(), `bmo-tts-${process.pid}-${counter++}.mp3`);
-  const args = [`--voice=${VOICE}`, `--rate=${RATE}`, `--pitch=${PITCH}`, `--text=${text}`, `--write-media=${out}`];
+  const voice = settings.get().voice;
+  const args = [`--voice=${voice}`, `--rate=${settings.rateString()}`, `--pitch=${PITCH}`, `--text=${text}`, `--write-media=${out}`];
   return new Promise((resolve, reject) => {
     execFile(bin, args, { timeout: 15000 }, (err, _stdout, stderr) => {
       if (err) {
@@ -51,4 +53,4 @@ function speak(text) {
   });
 }
 
-module.exports = { status, speak, VOICE };
+module.exports = { status, speak };

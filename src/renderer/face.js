@@ -92,6 +92,7 @@ const BROWS = {
   high: { inner: -12, outer: -10, arch: -6 },
   worry: { inner: -8, outer: -1, arch: -2 },
   flat: { inner: 2, outer: 0, arch: -1 },
+  angry: { inner: 7, outer: -5, arch: -1 },
 };
 
 // eyes: [left, right], brows: [left, right] (null = hidden), gaze: [dx, dy]
@@ -109,6 +110,8 @@ export const EMOTIONS = {
   dramatic: { eyes: ['huge', 'huge'], mouth: 'bigO', brows: ['high', 'high'], extras: ['exclaim'], body: 'shake' },
   // not an LLM emotion: shown while waiting for the model's first token
   thinking: { eyes: ['dot', 'dot'], mouth: 'thinking', brows: [null, 'up'], gaze: [10, -9] },
+  // not an LLM emotion: BMO chop!
+  fierce: { eyes: ['squint', 'squint'], mouth: 'grin', brows: ['angry', 'angry'], extras: ['exclaim'] },
 };
 export const EMOTION_NAMES = Object.keys(EMOTIONS);
 
@@ -199,6 +202,14 @@ export class Face {
     this.body.dataset.emotion = name;
 
     this.setGaze(...(e.gaze || [0, 0]));
+  }
+
+  /**
+   * Put on a costume that stays across emotion changes (<g id="costume-NAME">), or null to take it off.
+   */
+  setCostume(name) {
+    this.costume = name || null;
+    this.svg.querySelectorAll('.costume').forEach((g) => g.classList.toggle('on', g.id === `costume-${name}`));
   }
 
   setGaze(dx, dy) {

@@ -123,18 +123,24 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
     });
   }
 
+  /** Look the city up and make it home. -> weather there (throws if not found). */
+  async function setHome(city) {
+    const w = await window.bmo.weather.get(city);
+    homeCity = w.country ? `${w.place}, ${w.country}` : w.place;
+    try { localStorage.setItem(CITY_KEY, homeCity); } catch { /* storage blocked */ }
+    weatherNow = w;
+    return w;
+  }
+
   async function setLocation(city, t, finished) {
     let w;
     try {
-      w = await window.bmo.weather.get(city);
+      w = await setHome(city);
     } catch (err) {
       await finished;
       if (t !== turn()) return;
       return bmoSays({ emotion: 'confused', text: `Hmm, BMO cannot find ${city} on the map. Can you say it another way?` });
     }
-    homeCity = w.country ? `${w.place}, ${w.country}` : w.place;
-    try { localStorage.setItem(CITY_KEY, homeCity); } catch { /* storage blocked */ }
-    weatherNow = w;
     if (t === turn()) showCard(w);
   }
 
@@ -182,6 +188,7 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
 
   function ring(line) {
     stopRinging();
+    window.bmo.app?.show(); // BMO may be hiding in the tray
     player.stop();
     face.setEmotion('dramatic');
     const started = Date.now();
@@ -294,6 +301,14 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
     busy: () => player.playing || !!ringing || (timer.active && timer.msLeft < 10000),
 
     stopRinging,
+
+    /** Home city from the settings panel. -> weather there; throws if the city is not found. */
+    setHome: async (city) => {
+      const w = await setHome(city);
+      showCard(w);
+      return w;
+    },
+    get homeCity() { return homeCity; },
   };
 }
 

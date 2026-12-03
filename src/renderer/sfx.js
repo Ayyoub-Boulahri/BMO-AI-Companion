@@ -13,6 +13,11 @@ const hz = (n) => {
 // Each sound: [note or Hz (0 = rest), duration s, wave?, slide-to Hz?] played one after another.
 const SOUNDS = {
   boot: [['C5', 0.08], ['E5', 0.08], ['G5', 0.08], ['C6', 0.18]],
+  power: [[70, 0.3, 'square', 520]], // screen switching on
+  blip: [['C6', 0.025]], // boot loading bar
+  chop: [[1500, 0.08, 'square', 220], [0, 0.03], [130, 0.16, 'square', 40]], // whoosh... thud
+  mirror: [['C6', 0.06, 'triangle'], ['E6', 0.06, 'triangle'], ['G6', 0.06, 'triangle'], ['C7', 0.16, 'triangle']],
+  mystery: [['E4', 0.18, 'triangle'], ['G4', 0.18, 'triangle'], ['A#4', 0.18, 'triangle'], ['A4', 0.45, 'triangle']],
   poke: [[500, 0.06, 'square', 1100]],
   send: [['A5', 0.04], ['E6', 0.06]],
   reply: [['G5', 0.05, 'triangle'], ['C6', 0.08, 'triangle']],

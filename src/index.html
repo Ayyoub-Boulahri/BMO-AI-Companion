@@ -14,8 +14,47 @@
       <button id="sfx-toggle" class="log-toggle" type="button" title="8-bit sound effects (Ctrl+B)">beeps: on</button>
       <button id="voice-toggle" class="log-toggle" type="button" title="BMO's voice (Ctrl+M)">voice: on</button>
       <button id="log-toggle" class="log-toggle" type="button" title="Chat log (Ctrl+H)">chat log</button>
+      <button id="settings-toggle" class="log-toggle" type="button" title="Settings (Ctrl+,)">settings</button>
     </span>
   </header>
+
+  <div id="settings" class="settings" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <form id="settings-form" class="settings-card" autocomplete="off">
+      <div class="settings-head">
+        <span id="settings-title">BMO settings</span>
+        <button id="settings-close" type="button" aria-label="Close settings">×</button>
+      </div>
+      <label>Your name
+        <input id="set-name" type="text" maxlength="40" placeholder="BMO calls you &quot;friend&quot;" />
+      </label>
+      <label>Home city (for the weather)
+        <span class="set-row">
+          <input id="set-city" type="text" maxlength="80" placeholder="e.g. Lyon" />
+          <button id="set-city-save" type="button">Set</button>
+        </span>
+        <small id="set-city-status" class="set-note"></small>
+      </label>
+      <label>Brain (Ollama model)
+        <select id="set-model"></select>
+        <small id="set-model-note" class="set-note"></small>
+      </label>
+      <label>Voice
+        <span class="set-row">
+          <select id="set-voice"></select>
+          <button id="set-voice-test" type="button">Test</button>
+        </span>
+      </label>
+      <label>Voice speed <output id="set-rate-out"></output>
+        <input id="set-rate" type="range" min="-20" max="60" step="5" />
+      </label>
+      <div class="set-checks">
+        <label class="check"><input id="set-voice-on" type="checkbox" /> BMO talks out loud</label>
+        <label class="check"><input id="set-sfx-on" type="checkbox" /> 8-bit beeps</label>
+        <label class="check"><input id="set-tray" type="checkbox" /> Closing the window keeps BMO in the tray</label>
+      </div>
+      <small class="set-note">Changes are saved right away.</small>
+    </form>
+  </div>
 
   <aside id="log" class="log" hidden aria-label="Chat log">
     <div class="log-head">
@@ -86,7 +125,28 @@
             <path class="heart h1" d="M40 46 c-6 -8 -18 -2 -12 8 l12 12 l12 -12 c6 -10 -6 -16 -12 -8 z" />
             <path class="heart h2" d="M258 40 c-5 -6 -14 -1 -9 6 l9 9 l9 -9 c5 -7 -4 -12 -9 -6 z" />
           </g>
+
+          <!-- costumes (stay on across emotions) -->
+          <g id="costume-detective" class="costume">
+            <path class="hat" d="M104 42 Q104 8 150 8 Q196 8 196 42 Z" />
+            <path class="hat-band" d="M104.5 31 H195.5 V40 H104.5 Z" />
+            <path class="hat-line" d="M128 12 V31 M150 8 V31 M172 12 V31" />
+            <ellipse class="hat" cx="150" cy="43" rx="66" ry="6" />
+            <circle class="lens" cx="248" cy="150" r="17" />
+            <path class="lens-shine" d="M238 143 q4 -7 11 -7" />
+            <path class="handle" d="M260 162 L280 182" />
+          </g>
         </svg>
+
+        <!-- boot-up screen (removed once BMO is awake) -->
+        <div id="boot" class="boot">
+          <svg id="boot-logo" class="boot-logo" viewBox="0 0 13 5" aria-label="BMO"></svg>
+          <div id="boot-bar" class="boot-bar"></div>
+          <div id="boot-msg" class="boot-msg">starting up...</div>
+        </div>
+
+        <!-- BMO chop! -->
+        <div id="chop" class="chop" hidden><span>CHOP!</span></div>
 
         <!-- module overlays on BMO's screen -->
         <div class="screen-top">

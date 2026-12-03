@@ -114,6 +114,7 @@ html, body {
   flex-direction: column;
   gap: 16px;
   transform-origin: 50% 100%;
+  position: relative;
 }
 
 .screen {
@@ -240,14 +241,18 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bmo, .extra.on * { animation: none !important; }
+  .bmo, .extra.on *, .costume.on * { animation: none !important; }
 }
 
 /* ---------- controls (decorative) ---------- */
 .controls { flex: 1; display: flex; flex-direction: column; justify-content: space-around; padding: 0 6px; }
 .controls .row { display: flex; align-items: center; justify-content: space-between; }
 .slot { width: 52%; height: 9px; border-radius: 6px; background: var(--ink); opacity: 0.75; }
-.dot-blue { width: 18px; height: 18px; border-radius: 50%; background: var(--blue); box-shadow: inset -2px -2px 0 rgba(0,0,0,.25); }
+.dot-blue {
+  width: 18px; height: 18px; border-radius: 50%; background: #1d3f6b; box-shadow: inset -2px -2px 0 rgba(0,0,0,.25);
+  transition: background 0.3s, box-shadow 0.3s;
+}
+.bmo.powered .dot-blue { background: var(--blue); box-shadow: inset -2px -2px 0 rgba(0,0,0,.25), 0 0 8px 2px rgba(80, 160, 255, 0.55); }
 
 .dpad { position: relative; width: 70px; height: 70px; }
 .dpad span { position: absolute; background: var(--yellow); border-radius: 4px; box-shadow: inset -3px -3px 0 rgba(0,0,0,.18); }
@@ -338,3 +343,106 @@ html, body {
 .log-user .log-text { background: #2b4c57; color: #e9f6f2; }
 .log-bmo .log-text { background: var(--screen); color: var(--ink); }
 .log-interrupted .log-text { opacity: 0.55; font-style: italic; }
+
+/* ---------- costumes (face.setCostume) ---------- */
+.costume { opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.costume.on { opacity: 1; }
+.hat { fill: #8a6236; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+.hat-band { fill: #4d3320; }
+.hat-line { fill: none; stroke: #6d4b28; stroke-width: 2; }
+.lens { fill: rgba(220, 245, 255, 0.55); stroke: var(--ink); stroke-width: 4; }
+.lens-shine { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; }
+.handle { stroke: #6d4b28; stroke-width: 7; stroke-linecap: round; }
+.costume.on .lens, .costume.on .lens-shine, .costume.on .handle { animation: snoop 2.4s ease-in-out infinite alternate; }
+@keyframes snoop { from { transform: translate(0, 0); } to { transform: translate(-10px, -6px); } }
+
+/* ---------- Football: BMO looks into the mirror ---------- */
+.screen > svg { transition: transform 0.45s ease-in-out; }
+.screen.mirror > svg { transform: scaleX(-1); }
+.screen.mirror::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.55) 45%, transparent 60%);
+  background-size: 250% 100%; animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+
+/* ---------- BMO chop ---------- */
+.bmo.chopping { animation: chop 0.9s ease-in-out !important; }
+@keyframes chop {
+  0% { transform: none; }
+  30% { transform: translateY(-14px) rotate(-7deg); }   /* wind up */
+  45% { transform: translateY(4px) rotate(6deg) scale(1.03); } /* CHOP */
+  55%, 75% { transform: translateX(-3px) rotate(4deg); }
+  65% { transform: translateX(3px) rotate(5deg); }
+  100% { transform: none; }
+}
+.chop { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; overflow: hidden; }
+.chop[hidden] { display: none; }
+.chop::before {
+  content: ""; position: absolute; left: -20%; right: -20%; top: 50%; height: 6px;
+  background: #fff; box-shadow: 0 0 12px 4px rgba(255, 255, 255, 0.8);
+  transform: rotate(-28deg) scaleX(0); animation: slash 0.25s ease-out forwards;
+}
+.chop span {
+  position: relative; font: 900 54px/1 var(--font); color: var(--yellow); letter-spacing: 2px;
+  -webkit-text-stroke: 3px var(--ink); transform: rotate(-8deg); animation: pop-in 0.25s ease-out 0.1s both;
+}
+@keyframes slash { to { transform: rotate(-28deg) scaleX(1); opacity: 0.2; } }
+
+/* ---------- boot-up screen ---------- */
+.boot {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; align-content: center; gap: 12px;
+  background: #0b1712; color: #7ee0a6; font: 11px ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: 1px;
+}
+.boot > * { opacity: 0; transition: opacity 0.2s; }
+.boot.logo > * { opacity: 1; }
+/* CRT switch-on: a line of light that opens into the screen */
+.boot::before {
+  content: ""; position: absolute; inset: 0; background: var(--screen); transform: scale(0, 0.004); opacity: 0;
+}
+.boot.on::before { animation: crt-on 0.55s ease-out forwards; }
+@keyframes crt-on {
+  0% { transform: scale(0, 0.004); opacity: 1; }
+  45% { transform: scale(1, 0.004); opacity: 1; }
+  100% { transform: scale(1, 1); opacity: 0; }
+}
+.boot-logo { width: 46%; position: relative; }
+.boot-logo rect { fill: #7ee0a6; }
+.boot.logo .boot-logo { animation: pop-in 0.3s ease-out; }
+.boot-bar { display: flex; gap: 4px; position: relative; }
+.boot-bar i { width: 14px; height: 10px; border: 2px solid #7ee0a6; border-radius: 2px; }
+.boot-bar i.full { background: #7ee0a6; }
+.boot-msg { position: relative; min-height: 1.2em; }
+.boot.done { opacity: 0; transition: opacity 0.35s; pointer-events: none; }
+
+/* ---------- settings panel ---------- */
+.settings {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px;
+  background: rgba(8, 16, 20, 0.6);
+}
+.settings[hidden] { display: none; }
+.settings-card {
+  width: min(380px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  padding: 16px; border-radius: 16px; background: #12202a; border: 3px solid var(--body-dark);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55); font-size: 13px; color: #cfe9e2; user-select: text;
+}
+.settings-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 15px; color: var(--body-light); }
+.settings-head button { background: none; border: 0; color: #cfe9e2; font-size: 22px; cursor: pointer; line-height: 1; }
+.settings-card > label { display: flex; flex-direction: column; gap: 5px; }
+.settings-card input[type="text"], .settings-card select {
+  width: 100%; padding: 7px 9px; border-radius: 8px; border: 2px solid #34565f; background: #1b2f38; color: #e9f6f2; font-size: 13px;
+}
+.settings-card input[type="text"]:focus, .settings-card select:focus { outline: none; border-color: var(--body); }
+.settings-card input[type="range"] { width: 100%; accent-color: var(--body); }
+.settings-card button:not(#settings-close) {
+  padding: 6px 12px; border-radius: 8px; border: 2px solid var(--ink); background: var(--body); color: var(--ink); font-weight: 700; cursor: pointer;
+}
+.settings-card button:disabled { opacity: 0.5; cursor: default; }
+.set-row { display: flex; gap: 6px; }
+.set-row > :first-child { flex: 1; min-width: 0; }
+.set-note { color: #7fa9a0; font-size: 11px; min-height: 0; }
+.set-note.bad { color: #f08a8a; }
+.set-note.good { color: #7ee0a6; }
+.set-checks { display: flex; flex-direction: column; gap: 6px; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { accent-color: var(--body); width: 16px; height: 16px; }

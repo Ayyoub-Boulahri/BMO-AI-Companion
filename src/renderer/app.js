@@ -5,7 +5,11 @@ import { Voice } from './voice.js';
 import { Mic } from './mic.js';
 import { Sfx } from './sfx.js';
 import { createModules } from './modules.js';
-import { buildMessages, StreamParser, checkAction } from '../llm/personality.js';
+import { Mood } from './mood.js';
+import { createEggs } from './eggs.js';
+import { bootSequence } from './boot.js';
+import { createSettingsPanel } from './settings-panel.js';
+import { buildMessages, StreamParser, checkAction, nameFrom } from '../llm/personality.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -17,10 +21,15 @@ let decayTimer = null;
 let current = null; // in-flight LLM request { abort }
 let turn = 0; // bumped by every new line BMO starts, so stale lines don't schedule the decay
 
-const VOICE_CHAR_MS = 48; // typewriter pace while speaking, ~ edge-tts speed at +25%
 const VOICE_WAIT_MS = 6000; // show the text anyway if the voice hasn't started by then
 
 const sfx = new Sfx();
+const mood = new Mood();
+let settings = { name: '', rate: 25 }; // from main (settings.json), see loadSettings()
+let booted = false;
+
+// Typewriter pace while speaking: 48 ms/char matches edge-tts at +25%.
+const voiceCharMs = () => Math.round((48 * 125) / (100 + (settings.rate ?? 25)));
 
 const voice = new Voice({
   onLevel: (rms) => face.mouthLevel(rms),
@@ -33,7 +42,7 @@ const voice = new Voice({
 function scheduleDecay() {
   clearTimeout(decayTimer);
   decayTimer = setTimeout(() => {
-    face.setEmotion('happy');
+    face.setEmotion(mood.gentle ? 'love' : 'happy'); // softer resting face while the friend is down
     chat.hideBubble();
   }, EMOTION_DECAY_MS);
 }
@@ -48,7 +57,7 @@ function startLine() {
   if (!voice.usable) return { speech: null, typing: talkHooks };
   const speech = voice.line();
   const gate = Promise.race([speech.started, new Promise((r) => setTimeout(r, VOICE_WAIT_MS))]);
-  return { speech, typing: { gate, charMs: VOICE_CHAR_MS } };
+  return { speech, typing: { gate, charMs: voiceCharMs() } };
 }
 
 /** Say a complete scripted line (not from the LLM). */
@@ -128,8 +137,9 @@ async function ask({ note } = {}) {
       + 'Do not describe the song, do not sing, no lyrics, no stage directions.'
     : note;
   let cut = false; // quick reply reached its first sentence: the rest is dropped
-  const messages = buildMessages(chat.history, { context: modules.context(), note: hint });
-  const req = window.bmo.llm.chat(messages, (delta) => {
+  const context = [...modules.context(), ...eggs.context(), mood.context()].filter(Boolean);
+  const messages = buildMessages(chat.history, { userName: settings.name, context, note: hint });
+  const onDelta = (delta) => {
     if (current !== req || cut) return;
     const out = parser.push(delta);
     if (out.emotion) begin(out.emotion);
@@ -147,12 +157,15 @@ async function ask({ note } = {}) {
       said += text;
     }
     if (cut) req.abort();
-  });
+  };
+  const req = window.bmo.llm.chat(messages, onDelta);
   current = req;
 
   try {
-    await req.done;
+    const full = await req.done;
     if (current !== req) return; // superseded
+    // The IPC answer can overtake the last streamed chunks: catch up from the full text.
+    if (!cut && full.length > parser.raw.length && full.startsWith(parser.raw)) onDelta(full.slice(parser.raw.length));
     const final = parser.finish();
     if (cut) final.text = said.trim();
     if (!stream) begin(final.emotion); // model returned nothing usable before finishing
@@ -190,14 +203,27 @@ const chat = new Chat({
   bubble: $('bubble'),
   bubbleText: $('bubble-text'),
   log: $('log-list'),
-  onMessage: () => {
+  onMessage: (text) => {
     activity();
     sfx.play('send');
+    mood.notice(text);
+    const name = nameFrom(text);
+    if (name && name !== settings.name) {
+      settings.name = name; // used by this very reply
+      window.bmo.settings.set({ name }).catch(() => {});
+    }
+    // Easter eggs answer with a scripted moment instead of the LLM.
+    current?.abort();
+    current = null;
+    voice.stop();
+    clearTimeout(decayTimer);
+    if (eggs.handle(text)) return;
     ask();
   },
 });
 
 const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn });
+const eggs = createEggs({ face, sfx, bmoSays, ask, body: $('bmo'), screen: $('screen') });
 
 // ---------- idle: BMO talks first sometimes ----------
 
@@ -239,7 +265,8 @@ function activity() {
 }
 
 function checkIdle(force = false) {
-  const busy = current || hearing || voice.speaking || modules.busy() || chat.bubble.classList.contains('thinking');
+  const busy = !booted || inTray || document.hidden || settingsPanel.isOpen // hidden in the tray: no talking to an empty room
+    || current || hearing || voice.speaking || modules.busy() || chat.bubble.classList.contains('thinking');
   if (busy || dozing || (!force && Date.now() < nextIdleAt)) return;
   const h = new Date().getHours();
   if (idleStreak >= IDLE_MAX_STREAK || h >= 23 || h < 7) {
@@ -252,7 +279,9 @@ function checkIdle(force = false) {
   nextIdleAt = Date.now() + idleDelay() * (idleStreak + 1); // further apart each time
   const min = Math.round((Date.now() - lastActivity) / 60000);
   if (!brain.ok) return bmoSays(IDLE_SCRIPTED[Math.floor(Math.random() * IDLE_SCRIPTED.length)]);
-  const idea = IDLE_IDEAS[Math.floor(Math.random() * IDLE_IDEAS.length)];
+  const idea = mood.gentle
+    ? 'gently ask how they are feeling now, and say BMO is here for them'
+    : IDLE_IDEAS[Math.floor(Math.random() * IDLE_IDEAS.length)];
   ask({
     note: `(Your friend has been quiet for about ${min} minutes. BMO speaks first: ${idea}. `
       + 'One or two short sentences. Do not say how many minutes it has been. Do not add an action tag.)',
@@ -263,7 +292,7 @@ window.addEventListener('pointerdown', activity, true);
 
 // Poke BMO's screen
 $('screen').addEventListener('click', () => {
-  if (current) return; // don't interrupt a real answer
+  if (current || !booted) return; // don't interrupt a real answer (or the boot screen)
   activity();
   const pokes = [
     { emotion: 'excited', text: 'Hee hee! That tickles!' },
@@ -299,7 +328,7 @@ async function refreshEars() {
 }
 
 async function startTalking() {
-  if (hearing) return;
+  if (hearing || !booted || settingsPanel.isOpen) return;
   activity();
   if (!ears.ok && !(await refreshEars()).ok) {
     sfx.play('error');
@@ -382,8 +411,8 @@ micBtn.addEventListener('pointercancel', stopTalking);
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || e.ctrlKey || e.altKey || e.metaKey) return;
   const typing = document.activeElement === input && input.value !== '';
-  const inOtherField = document.activeElement !== input && /^(INPUT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName);
-  if (typing || inOtherField) return;
+  const inOtherField = document.activeElement !== input && /^(INPUT|TEXTAREA|BUTTON|SELECT)$/.test(document.activeElement?.tagName);
+  if (typing || inOtherField || settingsPanel.isOpen) return;
   e.preventDefault();
   if (!e.repeat) startTalking();
 });
@@ -425,6 +454,7 @@ $('dev-toggle').addEventListener('click', toggleDev);
 window.addEventListener('keydown', (e) => {
   if (!e.ctrlKey) return;
   const k = e.key.toLowerCase();
+  if (k === ',') { e.preventDefault(); settingsPanel.toggle(); }
   if (k === 'e') { e.preventDefault(); toggleDev(); }
   if (k === 'h') { e.preventDefault(); toggleLog(); }
   if (k === 'm') { e.preventDefault(); toggleVoice(); }
@@ -448,13 +478,56 @@ showSfx();
 const voiceBtn = $('voice-toggle');
 function showVoice() {
   voiceBtn.textContent = !voice.available ? 'voice: n/a' : voice.enabled ? 'voice: on' : 'voice: off';
-  voiceBtn.title = voice.available ? `BMO's voice: ${voice.voiceName} (Ctrl+M)` : 'edge-tts not found: BMO stays silent';
+  voiceBtn.title = voice.available ? `BMO's voice: ${settings.voice || voice.voiceName} (Ctrl+M)` : 'edge-tts not found: BMO stays silent';
 }
 function toggleVoice() {
   voice.setEnabled(!voice.enabled);
   showVoice();
 }
 voiceBtn.addEventListener('click', toggleVoice);
+
+// ---------- settings (Ctrl+,) ----------
+
+async function loadSettings() {
+  try { settings = await window.bmo.settings.get(); } catch (err) { console.warn('[BMO] settings:', err); }
+  return settings;
+}
+
+/** Say a sample line with the current voice (not added to the chat). */
+function testVoice() {
+  if (!voice.available) return;
+  current?.abort();
+  current = null;
+  ++turn;
+  clearTimeout(decayTimer);
+  chat.hideBubble();
+  face.setEmotion('happy');
+  const line = voice.line();
+  line.push(`Hi${settings.name ? ` ${settings.name}` : ''}! This is how BMO sounds now. Do you like it?`);
+  line.finish();
+}
+
+const settingsPanel = createSettingsPanel({
+  voice,
+  sfx,
+  modules,
+  brain: () => brain,
+  refreshBrain,
+  testVoice,
+  toggleVoice,
+  toggleSfx,
+  onChange: (s) => {
+    settings = s;
+    showVoice();
+  },
+});
+$('settings-toggle').addEventListener('click', () => settingsPanel.open());
+let inTray = false; // window hidden in the tray: BMO stays quiet
+window.bmo.app.onCommand((cmd) => {
+  if (cmd === 'settings') settingsPanel.open();
+  if (cmd === 'hidden') inTray = true;
+  if (cmd === 'shown') { inTray = false; activity(); }
+});
 
 // expose for debugging in DevTools
 window.face = face;
@@ -465,13 +538,37 @@ window.modules = modules;
 window.idleNow = () => checkIdle(true); // DevTools: make BMO say something unprompted
 
 // ---------- boot ----------
+
+/** First words: depends on the time, the friend's name and how they felt last time. */
+function greeting(b) {
+  const name = settings.name ? `, ${settings.name}` : '';
+  if (!b.ok) return { emotion: 'sleepy', text: `BMO is awake${name}... but BMO brain is still sleeping. Start Ollama to wake it up!` };
+  const last = mood.lastTime();
+  if (last === 'sad' || last === 'angry') return { emotion: 'love', text: `Hello again${name}. BMO was thinking about you. Are you feeling better today?` };
+  if (last === 'stressed') return { emotion: 'curious', text: `Hi${name}! Last time you seemed stressed. Is everything okay now?` };
+  if (last === 'tired') return { emotion: 'happy', text: `Hello${name}! Did you get some rest? BMO hopes so!` };
+  const h = new Date().getHours();
+  if (h >= 22 || h < 5) return { emotion: 'sleepy', text: `Oh, hi${name}... it is very late. BMO is a little sleepy, but BMO is here.` };
+  if (h < 12) return { emotion: 'excited', text: `Good morning${name}! BMO is awake and ready for adventures!` };
+  if (h >= 17) return { emotion: 'excited', text: `Good evening${name}! BMO is awake! Who wants to play video games?` };
+  return { emotion: 'excited', text: `Hello${name}! BMO is awake! Who wants to play video games?` };
+}
+
 refreshEars();
 setTimeout(refreshEars, 15000); // the speech model takes a few seconds to load
-Promise.all([refreshBrain(), voice.init().then(showVoice)]).then(([b]) => {
+const ready = Promise.all([refreshBrain(), loadSettings().then(() => voice.init()).then(showVoice)]);
+bootSequence({
+  el: $('boot'),
+  body: $('bmo'),
+  sfx,
+  ready,
+  messages: ['waking up brain...', 'warming up voice...', 'finding BMO\'s ears...', 'loading video games...'],
+}).then(async () => {
+  const [b] = await ready;
+  booted = true;
   sfx.play('boot');
-  setTimeout(() => bmoSays(b.ok
-    ? { emotion: 'excited', text: 'Hello! BMO is awake! Who wants to play video games?' }
-    : { emotion: 'sleepy', text: 'BMO is awake... but BMO brain is still sleeping. Start Ollama to wake it up!' }), 400);
+  face.blink();
+  setTimeout(() => bmoSays(greeting(b)), 300);
 });
 setInterval(() => { if (!current) refreshBrain(); }, 30000);
 $('chat-input').focus();

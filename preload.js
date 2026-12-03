@@ -58,4 +58,18 @@ contextBridge.exposeInMainWorld('bmo', {
     find: (query) => ipcRenderer.invoke('music:find', query),
     status: () => ipcRenderer.invoke('music:status'),
   },
+
+  settings: {
+    /** -> Promise<{ name, model, voice, rate, closeToTray, voices: [{id, label}], modelForced }> */
+    get: () => ipcRenderer.invoke('settings:get'),
+    /** @param patch some of { name, model, voice, rate, closeToTray } -> Promise<settings> */
+    set: (patch) => ipcRenderer.invoke('settings:set', patch),
+  },
+
+  app: {
+    /** Bring the window back (e.g. an alarm rings while BMO hides in the tray). */
+    show: () => ipcRenderer.send('app:show'),
+    /** Commands from main: 'settings' (tray menu), 'hidden' / 'shown' (window hidden in the tray or back). */
+    onCommand: (fn) => ipcRenderer.on('app:command', (_e, cmd) => fn(cmd)),
+  },
 });

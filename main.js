@@ -1,7 +1,8 @@
-// Electron main process: creates the BMO window and hosts the LLM bridge.
-const { app, BrowserWindow, ipcMain, session, protocol, net } = require('electron');
+// Electron main process: creates the BMO window and tray icon, and hosts the IPC bridge.
+const { app, BrowserWindow, ipcMain, session, protocol, net, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const settings = require('./src/settings');
 const ollama = require('./src/llm/ollama');
 const tts = require('./src/voice/tts');
 const stt = require('./src/voice/stt');
@@ -14,13 +15,18 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'bmo-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } },
 ]);
 
+let win = null;
+let tray = null;
+let quitting = false;
+
 function createWindow() {
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
     width: 460,
     height: 780,
     minWidth: 380,
     minHeight: 640,
     title: 'BMO',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: '#1b2a33',
     autoHideMenuBar: true,
     webPreferences: {
@@ -28,12 +34,72 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false, // timers, alarms and music keep running while hidden in the tray
     },
   });
 
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  // Closing the window only hides BMO when the tray icon is there to bring it back.
+  win.on('close', (e) => {
+    if (quitting || !tray || !settings.get().closeToTray) return;
+    e.preventDefault();
+    win.hide();
+  });
+  // The page's document.hidden doesn't change when the window hides: tell it ourselves.
+  win.on('show', () => { updateTray(); win.webContents.send('app:command', 'shown'); });
+  win.on('hide', () => { updateTray(); win.webContents.send('app:command', 'hidden'); });
+  win.on('closed', () => { win = null; });
   return win;
 }
+
+function showWindow() {
+  if (!win) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// ---------- tray ----------
+// Click: show/hide BMO. Menu: show/hide, settings, quit.
+
+function createTray() {
+  try {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')));
+  } catch (err) {
+    console.warn('[BMO] no tray icon:', err.message); // closing the window will quit
+    tray = null;
+    return;
+  }
+  tray.setToolTip('BMO');
+  tray.on('click', () => (win?.isVisible() && win.isFocused() ? win.hide() : showWindow()));
+  updateTray();
+}
+
+function updateTray() {
+  if (!tray) return;
+  const visible = !!win?.isVisible();
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: visible ? 'Hide BMO' : 'Show BMO', click: () => (visible ? win.hide() : showWindow()) },
+    { label: 'Settings...', click: () => { showWindow(); win.webContents.send('app:command', 'settings'); } },
+    { type: 'separator' },
+    { label: 'Quit BMO', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+
+// ---------- settings IPC ----------
+// settings:get        -> settings + { voices, modelForced }
+// settings:set patch  -> settings (invalid keys/values are ignored)
+// app:show            -> brings the window back (alarm ringing while BMO is in the tray)
+const settingsView = () => ({ ...settings.get(), voices: settings.VOICES, modelForced: process.env.BMO_MODEL || '' });
+ipcMain.handle('settings:get', settingsView);
+ipcMain.handle('settings:set', (_e, patch) => {
+  settings.set(patch);
+  return settingsView();
+});
+ipcMain.on('app:show', showWindow);
+settings.onChange((changed) => {
+  if (changed.includes('model')) ollama.reset();
+});
 
 // ---------- LLM IPC ----------
 // llm:status            -> { ok, model, models, error }
@@ -100,7 +166,14 @@ async function serveMedia(request) {
   return new Response(res.body, { status: res.status, headers });
 }
 
+// One BMO at a time: launching it again shows the running one (handy when it hides in the tray).
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+app.on('second-instance', showWindow);
+
 app.whenReady().then(() => {
+  if (!primary) return;
+  settings.init(app.getPath('userData'));
   protocol.handle('bmo-media', serveMedia);
   // The microphone is the only permission BMO needs (push-to-talk).
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => {
@@ -109,11 +182,11 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media');
   stt.start(); // load the speech model in the background
   createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
+  createTray();
+  app.on('activate', showWindow);
 });
 
+app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => stt.stop());
 
 app.on('window-all-closed', () => {

@@ -16,6 +16,14 @@ flowchart LR
     mic["mic.js<br/>push-to-talk recorder"]
     sfx["sfx.js<br/>8-bit beeps"]
     mods["modules.js<br/>actions: music, weather, timer"]
+    eggs["eggs.js<br/>chop, Football, detective"]
+    mood["mood.js<br/>mood memory"]
+    sets["settings-panel.js"]
+    boot["boot.js<br/>boot screen"]
+    app --> eggs
+    app --> mood
+    app --> sets
+    app --> boot
     app --> chat
     app --> mods
     app --> mic
@@ -35,6 +43,10 @@ flowchart LR
     stt["voice/stt.js"]
     wx["modules/weather.js"]
     mus["modules/music.js<br/>+ bmo-media:// protocol"]
+    set["settings.js<br/>settings.json"]
+    tray["tray icon"]
+    set --> tts
+    set --> ollama
   end
 
   R <-->|IPC| bridge <-->|IPC| M
@@ -65,8 +77,12 @@ sequenceDiagram
   else types
     U->>A: types a message
   end
+  A->>A: mood.notice(), name? → settings
+  alt easter egg (BMO chop, Football, detective mode)
+    A->>U: scripted animation + line (no LLM)
+  end
   A->>A: face = thinking
-  A->>M: llm:chat(system prompt + last 12 messages)
+  A->>M: llm:chat(system prompt + context: weather, music, timer, mood, detective + last 12 messages)
   M->>O: POST /api/chat (stream)
   O-->>M: tokens
   M-->>A: llm:delta
@@ -93,6 +109,12 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:set_location:Paris]` | remembers your city |
 | `[ACTION:set_timer:300]` / `[ACTION:set_alarm:07:30]` / `[ACTION:stop_timer]` | countdown on the screen, rings at the end |
 | `[ACTION:sing]` | BMO plays a little 8-bit melody and dances |
+
+## Settings and the tray
+
+Settings live in main (`src/settings.js` → `settings.json` in Electron's userData folder) because edge-tts and Ollama run there.
+The panel (Ctrl+,) reads and writes them over `settings:get` / `settings:set`. Closing the window hides BMO in the tray;
+main tells the page it is hidden (`app:command`), so BMO stops making idle comments, and an alarm brings the window back (`app:show`).
 
 Why the LLM and TTS calls live in main: Ollama's CORS check rejects the renderer's `file://`
 origin, and only main can start programs like edge-tts and the Whisper worker.

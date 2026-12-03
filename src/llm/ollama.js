@@ -1,6 +1,8 @@
 // Ollama client — runs in the Electron MAIN process (Node fetch, no CORS issues).
 // The renderer talks to it through IPC (see main.js + preload.js).
 
+const settings = require('../settings');
+
 const BASE = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
 
 // First installed model from this list wins, unless BMO_MODEL is set.
@@ -24,10 +26,14 @@ async function status() {
     cachedModel = null;
     return { ok: false, error: `Ollama is not reachable at ${BASE} (${err.message})` };
   }
+  // BMO_MODEL is strict; the model chosen in the settings falls back to the automatic pick
+  // when it has been removed from Ollama.
   const wanted = process.env.BMO_MODEL;
+  const chosen = settings.get().model;
+  const find = (name) => models.find((m) => m === name || m === `${name}:latest`) || null;
   let model = null;
-  if (wanted) model = models.find((m) => m === wanted || m === `${wanted}:latest`) || null;
-  else model = PREFERRED.find((p) => models.includes(p)) || models[0] || null;
+  if (wanted) model = find(wanted);
+  else model = (chosen && find(chosen)) || PREFERRED.find((p) => models.includes(p)) || models[0] || null;
 
   if (!model) {
     return {
@@ -85,4 +91,7 @@ async function chat({ messages, signal, onDelta }) {
   return full;
 }
 
-module.exports = { status, chat, listModels, BASE };
+/** Forget the picked model (the settings changed): the next call picks again. */
+function reset() { cachedModel = null; }
+
+module.exports = { status, chat, listModels, reset, BASE };

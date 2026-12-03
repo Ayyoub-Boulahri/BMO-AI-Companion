@@ -31,7 +31,7 @@ function timeContext(now = new Date()) {
  *   context: extra facts about right now (weather, music playing, timers...)
  */
 export function systemPrompt({ userName, context = [] } = {}) {
-  const friend = userName ? `Your best friend's name is ${userName}.` : 'You call your best friend "friend". You do not know their name unless they tell you.';
+  const friend = userName ? `Your best friend's name is ${userName}. Use their name sometimes, not in every reply.` :'You call your best friend "friend". You do not know their name unless they tell you.';
   return `You are BMO, the lovable living video game console from Adventure Time.
 You live with your best friend (the user). You are small, cute, and made of teal-colored plastic, with a screen for a face.
 ${friend}
@@ -246,6 +246,8 @@ function musicQuery(text) {
 // Actions with side effects that must match the request.
 const NEEDS = {
   sing: /\bsing/i, // "play a song" is a music request, not a singing one
+  // the model adds play_music to dramatic replies (detective mode) unasked
+  play_music: /\b(play|put on|music|song|songs|tune|tunes|track|listen|playlist|blast|jazz|rock|pop|dance|radio)\b/i,
   set_timer: /\b(timer|minute|minutes|second|seconds|hour|hours|remind|count|countdown)\b/i,
   set_alarm: /\b(alarm|wake|remind|o'?clock|\d{1,2}[:h]\d{2}|\d{1,2}\s*(am|pm))\b/i,
 };
@@ -277,6 +279,16 @@ export function checkAction(action, userText, { musicPlaying = false, timerActiv
   const loc = userText.trim().match(LOCATION_RE);
   if (loc && looksLikePlace(loc[1].trim())) return { name: 'set_location', arg: loc[1].trim() };
   return null;
+}
+
+const NAME_RE = /\b(?:my name is|my name's|call me|i am called|i'm called|you can call me)\s+([\p{L}][\p{L}'-]{1,20})(?=\s*(?:[,.!?]|\band\b|$))/iu;
+const NOT_NAMES = /^(back|later|maybe|tomorrow|tonight|when|if|please|now|soon|crazy|silly|stupid|whatever|that|it|anything|sometimes|not)$/i;
+
+/** "my name is Ayyoub" / "call me Sam" -> "Ayyoub" / "Sam"; anything else -> ''. */
+export function nameFrom(text) {
+  const m = text.trim().match(NAME_RE);
+  if (!m || NOT_NAMES.test(m[1])) return '';
+  return m[1][0].toUpperCase() + m[1].slice(1);
 }
 
 /** "New York", "Rio de Janeiro", "casablanca" (single word) yes; "a small house with my cat" no. */
