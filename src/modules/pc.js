@@ -1,8 +1,9 @@
-// PC actions (runs in MAIN): open apps / folders / websites, web search, notes,
-// screenshots, volume, lock screen, list a folder. Only these fixed actions exist:
+// PC actions (runs in MAIN): open apps / folders / websites, web search, notes (write
+// and read back), screenshots, volume, lock screen, list a folder, close an app (after
+// the user confirms), system status, clipboard. Only these fixed actions exist:
 // BMO never runs a command the model wrote. Apps come from the installed .desktop
 // entries, folders from a fixed list, URLs are http(s) only.
-const { app, shell, desktopCapturer, screen } = require('electron');
+const { app, shell, desktopCapturer, screen, clipboard } = require('electron');
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -103,6 +104,7 @@ function parseDesktop(file) {
     generic: field('GenericName'),
     keywords: field('Keywords').split(';').filter(Boolean),
     wmClass: field('StartupWMClass'), // window class, when it differs from the id
+    bin: path.basename(field('Exec').replace(/^env\s+(\S+=\S+\s+)*/, '').split(/\s+/)[0] || ''), // program name, e.g. gnome-calculator
   };
 }
 
@@ -214,6 +216,12 @@ function note(text) {
   return { ok: true, kind: 'note', label: text, path: NOTES };
 }
 
+/** Window classes an app's windows may have: its .desktop id, the id's last part, StartupWMClass, the program name. */
+function windowKeys(a) {
+  if (!a) return [];
+  return [a.id, a.id.split('.').pop(), a.wmClass, a.bin].filter((k) => k && k.length > 1).map((k) => k.toLowerCase());
+}
+
 // "screenshot of my screen" = the whole screen, not a window called "screen".
 const WHOLE_SCREEN_RE = /^(|screen|whole screen|full screen|entire screen|desktop|everything|all|my screen|the screen|computer|pc)$/;
 
@@ -246,7 +254,7 @@ async function findWindow(target) {
   try {
     // X11: match the window class to the app's .desktop id / StartupWMClass ("google-chrome", "org.gnome.Terminal").
     const wins = await listWindows();
-    const keys = a ? [a.id, a.wmClass, a.id.split('.').pop()].filter(Boolean).map((k) => k.toLowerCase()) : [];
+    const keys = windowKeys(a);
     const byApp = wins.find((w) => notBmo(w.title) && w.cls.some((c) => keys.includes(c.toLowerCase())));
     const win = byApp || wins.find((w) => byTitle(w.title));
     if (win) {
@@ -358,4 +366,119 @@ function files(query) {
   };
 }
 
-module.exports = { open, search, note, screenshot, volume, lock, files, findApp, findFolder, findSite, BMO_DIR };
+// ---------- notes back ----------
+
+/** The newest notes from ~/BMO/notes.md -> { ok, count, notes: [{ when, text }] } */
+function readNotes(max = 8) {
+  let text = '';
+  try { text = fs.readFileSync(NOTES, 'utf8'); } catch { return { ok: true, kind: 'notes', count: 0, notes: [], label: 'empty' }; }
+  const notes = text.split('\n')
+    .map((l) => l.match(/^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) — (.*)$/))
+    .filter(Boolean)
+    .map((m) => ({ when: m[1], text: m[2] }));
+  return { ok: true, kind: 'notes', count: notes.length, notes: notes.slice(-max), label: `${notes.length} note${notes.length === 1 ? '' : 's'}`, path: NOTES };
+}
+
+// ---------- close an app ----------
+
+const NEVER_CLOSE = /^(nemo-desktop|desktop_window|cinnamon|plank|xfdesktop)$/i;
+
+/**
+ * Windows of an app (by window class, like screenshots). With `really`, asks each to close
+ * (wmctrl -c = the normal close button, so apps still warn about unsaved work).
+ * @param ownXid BMO's own window, never closed
+ * -> { ok, kind: 'close', label, count } | { ok: false, error, notFound? }
+ */
+async function closeApp(name, { really = false, ownXid = 0 } = {}) {
+  const q = norm(name).replace(/\b(the|my|app|application|window|windows|all|program|please)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!q || /^(bmo|yourself|you)$/.test(q)) return { ok: false, error: 'BMO cannot close itself', self: true };
+  const a = await findApp(q);
+  let wins;
+  try { wins = await listWindows(); } catch { return { ok: false, error: 'closing windows needs X11 (xprop)' }; }
+  const keys = windowKeys(a);
+  const mine = wins.filter((w) => w.xid !== ownXid && w.title !== 'BMO' && !w.cls.some((c) => NEVER_CLOSE.test(c))
+    && w.cls.some((c) => keys.includes(c.toLowerCase())));
+  if (!mine.length) return { ok: false, error: `no ${a ? a.name : name} window is open`, notFound: true };
+  const label = a.name;
+  if (!really) return { ok: true, kind: 'close', label, count: mine.length, titles: mine.map((w) => w.title).slice(0, 3) };
+  for (const w of mine) await run('wmctrl', ['-i', '-c', `0x${w.xid.toString(16)}`]).catch(() => {});
+  return { ok: true, kind: 'close', label, count: mine.length };
+}
+
+// ---------- system status ----------
+
+const readFile = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return ''; } };
+
+/** Battery, CPU, memory, disk, GPU and uptime, as numbers plus a one-line summary for BMO. */
+async function status() {
+  const out = { ok: true, kind: 'status' };
+  // battery
+  try {
+    for (const d of fs.readdirSync('/sys/class/power_supply')) {
+      const dir = path.join('/sys/class/power_supply', d);
+      if (readFile(path.join(dir, 'type')) === 'Battery') {
+        out.battery = { percent: Number(readFile(path.join(dir, 'capacity'))), state: readFile(path.join(dir, 'status')).toLowerCase() };
+        break;
+      }
+    }
+    const ac = fs.readdirSync('/sys/class/power_supply').find((d) => readFile(`/sys/class/power_supply/${d}/type`) === 'Mains');
+    if (out.battery && ac) out.battery.pluggedIn = readFile(`/sys/class/power_supply/${ac}/online`) === '1';
+  } catch { /* no power supply info */ }
+  // CPU load + temperature
+  const cores = os.cpus().length || 1;
+  out.cpu = { load: Math.round((os.loadavg()[0] / cores) * 100), cores };
+  try {
+    const zones = fs.readdirSync('/sys/class/thermal').filter((z) => z.startsWith('thermal_zone'));
+    const pkg = zones.find((z) => readFile(`/sys/class/thermal/${z}/type`) === 'x86_pkg_temp')
+      || zones.find((z) => /cpu|acpitz/i.test(readFile(`/sys/class/thermal/${z}/type`)));
+    if (pkg) out.cpu.temp = Math.round(Number(readFile(`/sys/class/thermal/${pkg}/temp`)) / 1000);
+  } catch { /* no thermal info */ }
+  // memory (MemAvailable counts reclaimable cache as free, like `free`)
+  const total = os.totalmem();
+  const avail = Number(readFile('/proc/meminfo').match(/MemAvailable:\s+(\d+)/)?.[1] || 0) * 1024 || os.freemem();
+  out.memory = { usedGb: +((total - avail) / 2 ** 30).toFixed(1), totalGb: +(total / 2 ** 30).toFixed(1) };
+  // disk
+  try {
+    const s = fs.statfsSync(HOME);
+    out.disk = { freeGb: Math.round((s.bavail * s.bsize) / 2 ** 30), totalGb: Math.round((s.blocks * s.bsize) / 2 ** 30) };
+  } catch { /* old Node */ }
+  // NVIDIA GPU
+  const gpu = await run('nvidia-smi', ['--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], 3000).catch(() => '');
+  const g = gpu.split('\n')[0]?.split(',').map((x) => Number(x.trim()));
+  if (g?.length === 4 && g.every(Number.isFinite)) out.gpu = { temp: Math.round(g[0]), load: g[1], memUsedGb: +(g[2] / 1024).toFixed(1), memTotalGb: +(g[3] / 1024).toFixed(1) };
+  out.uptimeH = +(os.uptime() / 3600).toFixed(1);
+
+  const parts = [];
+  if (out.battery) parts.push(`battery ${out.battery.percent}% (${out.battery.state}${out.battery.pluggedIn ? ', plugged in' : ', not plugged in'})`);
+  parts.push(`CPU ${out.cpu.load}% busy${out.cpu.temp ? ` at ${out.cpu.temp}°C` : ''}`);
+  parts.push(`memory ${out.memory.usedGb} of ${out.memory.totalGb} GB used`);
+  if (out.disk) parts.push(`disk ${out.disk.freeGb} GB free of ${out.disk.totalGb} GB`);
+  if (out.gpu) parts.push(`GPU ${out.gpu.load}% busy at ${out.gpu.temp}°C`);
+  parts.push(`on for ${out.uptimeH < 1 ? `${Math.round(out.uptimeH * 60)} minutes` : `${out.uptimeH} hours`}`);
+  out.summary = parts.join(', ');
+  out.label = out.battery ? `battery ${out.battery.percent}%` : `CPU ${out.cpu.load}%`;
+  return out;
+}
+
+// ---------- clipboard ----------
+
+// Electron 45's clipboard API is async (W3C style): readText()/writeText()/has() return Promises.
+
+/** -> { ok, kind: 'clipboard', text, image, label } */
+async function clipboardRead() {
+  const text = String(await clipboard.readText() || '').trim();
+  const image = !text && (await clipboard.has('image/png').catch(() => false));
+  return { ok: true, kind: 'clipboard', text: text.slice(0, 1500), cut: text.length > 1500, image, label: text ? `${text.length} characters` : image ? 'a picture' : 'empty' };
+}
+
+async function clipboardWrite(text) {
+  text = String(text || '').slice(0, 5000);
+  if (!text.trim()) return { ok: false, error: 'nothing to copy' };
+  await clipboard.writeText(text);
+  return { ok: true, kind: 'clipboard', label: text.length > 40 ? `${text.slice(0, 40)}...` : text };
+}
+
+module.exports = {
+  open, search, note, screenshot, volume, lock, files, readNotes, closeApp, status, clipboardRead, clipboardWrite,
+  findApp, findFolder, findSite, BMO_DIR,
+};

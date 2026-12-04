@@ -103,6 +103,16 @@ async function ask({ note } = {}) {
   clearTimeout(decayTimer);
   const t = ++turn;
 
+  const last = chat.history.at(-1);
+  const userText = !note && last?.role === 'user' ? last.text : ''; // what this reply answers
+  const state = () => ({ musicPlaying: modules.player.playing, timerActive: modules.timer.active });
+  const early = userText ? checkAction(null, userText, state()) : null;
+  // Closing an app / copying: no LLM needed, BMO asks or confirms with a scripted line.
+  if (early && modules.isDirect(early.name)) {
+    chat.hideBubble();
+    return modules.runDirect(early, t);
+  }
+
   if (!brain.ok && !(await refreshBrain()).ok) {
     sfx.play('error');
     return bmoSays({
@@ -114,6 +124,15 @@ async function ask({ note } = {}) {
   face.setEmotion('thinking');
   chat.thinking();
 
+  // Notes, system status, clipboard, a folder: when the friend's words make it clear, BMO
+  // looks first and answers once with the facts (instead of "let me look" + a second reply).
+  let looked = null;
+  if (early && modules.canLookUp(early.name)) {
+    looked = await modules.lookUp(early, userText);
+    if (t !== turn) return; // something newer happened meanwhile
+    if (looked.line) return bmoSays(looked.line);
+  }
+
   const parser = new StreamParser('happy');
   let stream = null;
   let line = null; // { speech, typing } once the emotion tag has arrived
@@ -124,18 +143,14 @@ async function ask({ note } = {}) {
     line = startLine();
     stream = chat.stream(line.typing);
   };
-  const last = chat.history.at(-1);
-  const userText = !note && last?.role === 'user' ? last.text : ''; // what this reply answers
-  const state = () => ({ musicPlaying: modules.player.playing, timerActive: modules.timer.active });
   // A clear music request is known from the friend's words alone: BMO answers in one
   // short sentence and the music starts right after (no made-up lyrics first).
-  const early = userText ? checkAction(null, userText, state()) : null;
   const quick = early?.name === 'play_music';
   const hint = quick
     ? `Your friend asked BMO to play music (${early.arg === 'any' ? 'any song' : `"${early.arg}"`}) and it will start `
       + 'right after your reply. Reply with ONE short excited sentence (at most 12 words) saying BMO will play it. '
       + 'Do not describe the song, do not sing, no lyrics, no stage directions.'
-    : note;
+    : looked ? `${looked.note} Do not add an action tag.` : note;
   let cut = false; // quick reply reached its first sentence: the rest is dropped
   const context = [...modules.context(), ...eggs.context(), mood.context()].filter(Boolean);
   const messages = buildMessages(chat.history, { userName: settings.name, context, note: hint });
@@ -177,7 +192,8 @@ async function ask({ note } = {}) {
       await stream.finish(final);
       if (current === req) await voice.idle();
     })();
-    const action = quick ? early : checkAction(final.action, userText, state());
+    // After a look-up the reply only talks (clipboard text could even contain fake tags).
+    const action = quick ? early : looked ? null : checkAction(final.action, userText, state());
     if (action) modules.run(action, t, finished); // weather/timers act now, music waits for `finished`
     await finished;
     if (current !== req) return; // interrupted while typing or speaking
@@ -217,12 +233,13 @@ const chat = new Chat({
     current = null;
     voice.stop();
     clearTimeout(decayTimer);
+    if (modules.answer(text)) return; // "yes" / "no" to BMO's question (e.g. close an app)
     if (eggs.handle(text)) return;
     ask();
   },
 });
 
-const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn });
+const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn, history: () => chat.history });
 const eggs = createEggs({ face, sfx, bmoSays, ask, body: $('bmo'), screen: $('screen') });
 
 // ---------- idle: BMO talks first sometimes ----------

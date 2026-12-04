@@ -164,6 +164,16 @@ html, body {
 .pc-text { display: grid; line-height: 1.2; font-size: 10px; min-width: 0; }
 .pc-text b { font-size: 12px; }
 .pc-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.confirm {
+  position: absolute; left: 8px; right: 8px; bottom: 6px; z-index: 2; display: flex; align-items: center; gap: 6px;
+  padding: 5px 6px 5px 10px; border-radius: 9px; background: rgba(16, 34, 28, 0.88); color: var(--screen);
+  font-size: 11px; animation: pop-in 0.25s ease-out;
+}
+.confirm[hidden] { display: none; }
+.confirm span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.confirm button { flex: none; padding: 4px 10px; border-radius: 7px; border: 2px solid var(--ink); font-weight: 700; cursor: pointer; }
+#confirm-yes { background: var(--green); color: var(--ink); }
+#confirm-no { background: var(--red); color: #fff; }
 .flash { position: absolute; inset: 0; background: #fff; pointer-events: none; animation: flash 0.45s ease-out forwards; z-index: 2; }
 @keyframes flash { from { opacity: 0.95; } to { opacity: 0; } }
 .timer-chip {

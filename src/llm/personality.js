@@ -22,6 +22,12 @@ export const ACTIONS = {
   volume: '0-100, up, down, mute or unmute',
   lock_screen: null,
   list_files: 'folder',
+  read_notes: null,
+  close_app: 'app',
+  system_status: null,
+  clipboard_read: null,
+  clipboard_copy: 'text (optional)',
+  look_up: 'question',
 };
 
 const HISTORY_TURNS = 12; // messages sent back to the model
@@ -73,12 +79,18 @@ ACTIONS: BMO can do things. ONLY when your friend asks BMO to do one of these, a
 "Play a song", "put on a song", "start the music" or "can you play music?" means REAL music: use play_music, do not sing and do not ask what kind
 BMO lives on your friend's computer and can also do these things on it:
 [ACTION:open:WHAT] open an app, a folder or a website, like [ACTION:open:firefox], [ACTION:open:downloads] or [ACTION:open:youtube]
-[ACTION:search_web:WHAT] search the internet in the browser, like [ACTION:search_web:best pizza in Lyon]
+[ACTION:look_up:QUESTION] look something up on the internet and tell your friend: news, sports results, prices, exchange rates, recent events or anything BMO is not sure about. BMO's memory is old, so never guess these: only say BMO will look
+[ACTION:search_web:WHAT] open a search in the browser, only when your friend wants to search or google something themselves, like [ACTION:search_web:best pizza in Lyon]
 [ACTION:take_note:TEXT] write TEXT in BMO's notebook when your friend asks BMO to note or write something down
 [ACTION:screenshot] take a picture of the whole screen. For one app's window: [ACTION:screenshot:chrome]
 [ACTION:volume:LEVEL] change the computer's volume: a number from 0 to 100, or up, down, mute, unmute
 [ACTION:lock_screen] lock the computer
 [ACTION:list_files:FOLDER] look at the newest files in a folder like downloads, documents or desktop (BMO does not know them yet, so only say BMO will look)
+[ACTION:read_notes] read BMO's notebook back to your friend (only say BMO will look)
+[ACTION:close_app:APP] close an app, like [ACTION:close_app:chrome] (BMO asks your friend first)
+[ACTION:system_status] check the computer: battery, how busy and hot it is, memory, disk space (only say BMO will check)
+[ACTION:clipboard_read] look at what your friend copied (only say BMO will look)
+[ACTION:clipboard_copy] copy BMO's last answer so your friend can paste it. To copy something else: [ACTION:clipboard_copy:TEXT]
 BMO cannot do anything else on the computer (no deleting, no installing, no commands). If asked, say BMO cannot do that yet.
 
 EXAMPLES:
@@ -274,17 +286,23 @@ const NEEDS = {
   set_timer: /\b(timer|minute|minutes|second|seconds|hour|hours|remind|count|countdown)\b/i,
   set_alarm: /\b(alarm|wake|remind|o'?clock|\d{1,2}[:h]\d{2}|\d{1,2}\s*(am|pm))\b/i,
   open: /\b(open|launch|start|run|go to|show me|bring up|pull up)\b/i,
-  search_web: /\b(search|google|look up|look for|find)\b/i,
+  search_web: /\b(search|google|look for|find)\b/i,
+  look_up: /\b(look (?:it |that |this )?up|find out|check|internet|online|web|news|headlines?|won|win|lose|lost|beat|score|scores|result|results|match|game|final|race|rate|price|cost|worth|stock|money|currency|dollars?|euros?|dirhams?|pounds?|bitcoin|crypto|latest|recent|today|yesterday|tonight|last night|current|now|who|what|when|where|which|how|happened|is|did|does)\b/i,
   take_note: /\b(note|notes|write|jot|notebook|remember)\b/i,
   screenshot: /\b(screenshot|screen ?shot|screen ?cap|capture|picture of (my|the) screen)\b/i,
   volume: /\b(volume|louder|quieter|softer|mute|unmute|sound)\b/i,
   lock_screen: /\block\b/i,
   list_files: /\b(files?|folder|downloads?|documents?|desktop|what'?s in|what is in)\b/i,
+  read_notes: /\b(notes?|notebook|wrote|written|write)\b/i,
+  close_app: /\b(close|quit|exit|kill)\b/i,
+  system_status: /\b(battery|charge|charging|plugged|cpu|processor|ram|memory|disk|storage|space|system|computer|pc|laptop|temperature|temp|hot|heat|gpu|uptime|status|slow|fan)\b/i,
+  clipboard_read: /\b(clipboard|copied|paste|pasted)\b/i,
+  clipboard_copy: /\b(copy|clipboard)\b/i,
 };
 
 // Computer actions from the friend's own words, when the model forgot the tag.
 const OPEN_RE = /^(?:(?:hey |ok |okay )?bmo[,!]?\s+)?(?:(?:can|could|would) you\s+|please\s+)*(?:open|launch)\s+(?:up\s+)?(?:the\s+|my\s+)?(.{2,40}?)\s*(?:app|application|for me|please|now)?\s*[.!?]*$/i;
-const SEARCH_RE = /\b(?:search|google|look up)\s+(?:the (?:web|internet) for\s+|on google for\s+|for\s+)?(.{2,120}?)\s*(?:on (?:the )?(?:web|internet|google)|for me|please)?\s*[.!?]*$/i;
+const SEARCH_RE = /\b(?:search|google)\s+(?:the (?:web|internet) for\s+|on google for\s+|for\s+)?(.{2,120}?)\s*(?:on (?:the )?(?:web|internet|google)|for me|please)?\s*[.!?]*$/i;
 const NOTE_RE = /\b(?:take a note|make a note|add a note|note down|write down|jot down|note that|write that down)\b\s*(?:that|this)?[:,]?\s*(.{2,300}?)\s*[.!]*$/i;
 const SCREENSHOT_RE = /\b(take|grab|make|snap|capture)\b.*\b(screenshot|screen ?shot|picture of (my|the) screen)\b|^\s*screenshot\b/i;
 // "screenshot of chrome", "screenshot of the current tab i opened on chrome", "screenshot of my terminal window"
@@ -301,6 +319,26 @@ function shotTarget(text) {
 const LOCK_RE = /\block (?:my |the )?(?:screen|computer|pc|laptop|session)\b/i;
 const VOLUME_RE = /\b(?:turn|set|put)\b.*\b(?:volume|sound)\b|\bvolume\b.*\b(?:up|down|\d{1,3})\b|\b(?:louder|quieter|unmute|mute)\b/i;
 const FILES_RE = /\bwhat(?:'?s| is| are)(?: the(?: newest| latest| new)? files)? in my (downloads?|documents?|desktop|pictures?|music|videos?)\b|\b(?:list|check) (?:the files in )?my (downloads?|documents?|desktop)\b/i;
+
+// "look up X", "find out X", "check online X": BMO reads the web and answers (search/google opens the browser)
+const LOOKUP_RE = /\b(?:look (?:it |that |this )?up|find out|check online|check on the internet|search (?:it )?online and tell me)\b\s*(.{0,160})$/i;
+// questions about now that the model can't know (checked after weather)
+const MONEY_WORDS = 'dollars?|euros?|dirhams?|pounds?|yen|yuan|francs?|riyals?|rupees?|pesos?|dinars?|bitcoin|btc|ethereum|eth|dogecoin|solana|gold|oil';
+const WEB_Q_RE = new RegExp([
+  String.raw`\b(?:latest|any|today'?s|the) news\b|\bnews (?:about|on|in|from|today)\b|\bheadlines\b`,
+  String.raw`\bwho (?:won|wins|is winning|scored|beat|lost)\b|\bdid (?:\S+ ){1,4}(?:win|lose|lost|beat|score|draw)\b`,
+  String.raw`\bwhat(?:'?s| is| was) the (?:score|result|final score)\b|\b(?:score|result) of (?:the )?(?:match|game|final)\b`,
+  String.raw`\b(?:exchange rate|stock price|share price)\b|\b(?:${MONEY_WORDS}) (?:rate|price)\b|\bprice of (?:a |one |the )?(?:${MONEY_WORDS})\b`,
+  String.raw`\bhow much (?:is|are|does|do) (?:a |one |the |\d[\d.,]* )?(?:${MONEY_WORDS})\b|\b\d[\d.,]*\s*(?:${MONEY_WORDS})\s+(?:in|to|into)\s+\w`,
+  String.raw`\bconvert\b.*\b(?:${MONEY_WORDS})\b`,
+  String.raw`\bwho is the (?:current|new)\b|\bwhat happened (?:to|with|in|at|today|yesterday|last night)\b|\bwhen (?:is|does|will) the next\b`,
+].join('|'), 'i');
+
+const READ_NOTES_RE = /\b(?:what(?:'?s| is| are| did i (?:write|note))|read|show|tell me|list|check)\b.*\b(?:my |the |bmo'?s |your )?(?:notes?|notebook)\b|\bwhat did (?:i|you) (?:write|note) down\b/i;
+const CLOSE_RE = /^(?:(?:hey |ok |okay )?bmo[,!]?\s+)?(?:(?:can|could|would) you\s+|please\s+)*(?:close|quit|exit|kill)\s+(?:the\s+|my\s+|all\s+(?:the\s+|my\s+)?)?(.{2,30}?)\s*(?:app|application|windows?|for me|please|now)?\s*[.!?]*$/i;
+const STATUS_RE = /\b(?:battery|charging|plugged in|cpu|processor|gpu|ram|memory usage|disk space|storage|free space|system status|uptime)\b|\bhow(?:'?s| is) (?:my |the )?(?:computer|pc|laptop|system)\b|\b(?:computer|pc|laptop) (?:status|health|temperature)\b|\bis (?:my |the )?(?:computer|pc|laptop) (?:hot|slow|ok|okay|fine)\b/i;
+const CLIP_READ_RE = /\b(?:what(?:'?s| is| did i)|read|look at|check|see)\b.*\b(?:clipboard|copied)\b|\bwhat i (?:just )?copied\b|\b(?:summarize|summarise|translate|explain|fix|correct|rewrite)\b.*\b(?:clipboard|(?:what|the text) i (?:just )?copied|copied text)\b/i;
+const CLIP_COPY_RE = /\bcopy (?:that|this|it|your (?:answer|reply)|what you (?:said|wrote))\b|\bcopy\s+"?(.{1,300}?)"?\s+(?:to|in|into|on) (?:my |the )?clipboard\b|\bput\s+"?(.{1,300}?)"?\s+(?:in|into|on) (?:my |the )?clipboard\b/i;
 
 function volumeArg(text) {
   const n = text.match(/\b(\d{1,3})\s*(?:%|percent)?/);
@@ -325,10 +363,19 @@ function pcFromText(text) {
   }
   const files = t.match(FILES_RE);
   if (files) return { name: 'list_files', arg: files[1] || files[2] };
+  if (READ_NOTES_RE.test(t)) return { name: 'read_notes', arg: '' };
+  const copy = t.match(CLIP_COPY_RE);
+  if (copy) return { name: 'clipboard_copy', arg: copy[1] || copy[2] || '' };
+  if (CLIP_READ_RE.test(t)) return { name: 'clipboard_read', arg: '' };
+  const close = t.match(CLOSE_RE);
+  if (close && !/\b(timer|alarm|music|song|door|eyes?|mouth|bmo|yourself|notebook|game)\b/i.test(close[1])) return { name: 'close_app', arg: close[1] };
+  if (STATUS_RE.test(t)) return { name: 'system_status', arg: '' };
   const open = t.match(OPEN_RE);
   if (open && open[1].split(/\s+/).length <= 4 && !/\b(timer|alarm|game|music|song|door|window|eyes?|mind|heart|mouth)\b/i.test(open[1])) {
     return { name: 'open', arg: open[1] };
   }
+  const look = t.match(LOOKUP_RE);
+  if (look && look[1].trim().length > 1 && !isWeatherQuestion(t)) return { name: 'look_up', arg: t };
   const search = t.match(SEARCH_RE);
   if (search) return { name: 'search_web', arg: search[1] };
   return null;
@@ -349,6 +396,8 @@ export function checkAction(action, userText, { musicPlaying = false, timerActiv
     action = fromText?.name === action.name ? fromText : null;
   }
   if (action?.name === 'list_files' && OPEN_RE.test(userText)) action = pcFromText(userText); // "open my downloads"
+  if (action?.name === 'clipboard_copy' && /\bcopy (that|this|it|your|what you)\b/i.test(userText)) action = { name: 'clipboard_copy', arg: '' }; // BMO's last answer
+  if (action?.name === 'close_app' && !action.arg) action = pcFromText(userText)?.name === 'close_app' ? pcFromText(userText) : null;
   if (action?.name === 'screenshot') {
     // The friend's words pick the window; a window the model guessed only counts if they hinted at one.
     const said = shotTarget(userText);
@@ -369,6 +418,7 @@ export function checkAction(action, userText, { musicPlaying = false, timerActiv
   const pcAction = pcFromText(userText);
   if (pcAction) return pcAction;
   if (isWeatherQuestion(userText)) return { name: 'show_weather', arg: weatherPlace(userText) };
+  if (WEB_Q_RE.test(userText)) return { name: 'look_up', arg: userText.trim() };
   if (musicPlaying && STOP_MUSIC_RE.test(userText)) return { name: 'stop_music', arg: '' };
   if (timerActive && STOP_TIMER_RE.test(userText)) return { name: 'stop_timer', arg: '' };
   const loc = userText.trim().match(LOCATION_RE);

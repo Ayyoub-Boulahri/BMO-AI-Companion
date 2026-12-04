@@ -33,9 +33,15 @@ function status() {
   return bin ? { ok: true, voice, rate } : { ok: false, error: 'edge-tts not found (pip install edge-tts)' };
 }
 
+/** "BMO" is said like the show's "Beemo", not spelled out B-M-O (the screen still shows BMO). */
+function sayable(text) {
+  return String(text).replace(/\bB\.?M\.?O\b/gi, 'Beemo');
+}
+
 /** Synthesize one line. Resolves with the MP3 bytes (Buffer). */
 function speak(text) {
   if (!bin) return Promise.reject(new Error('edge-tts not found'));
+  text = sayable(text);
   const out = path.join(os.tmpdir(), `bmo-tts-${process.pid}-${counter++}.mp3`);
   const voice = settings.get().voice;
   const args = [`--voice=${voice}`, `--rate=${settings.rateString()}`, `--pitch=${PITCH}`, `--text=${text}`, `--write-media=${out}`];

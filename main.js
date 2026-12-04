@@ -9,6 +9,7 @@ const stt = require('./src/voice/stt');
 const weather = require('./src/modules/weather');
 const music = require('./src/modules/music');
 const pc = require('./src/modules/pc');
+const web = require('./src/modules/web');
 
 // Music reaches the renderer as bmo-media://local/<n> or bmo-media://deezer/<id>.
 // CORS headers let the renderer's WebAudio analyser read the samples (visualizer).
@@ -170,6 +171,23 @@ ipcMain.handle('pc:screenshot', safe((_e, target) => pc.screenshot(win?.getBound
 ipcMain.handle('pc:volume', safe((_e, arg) => pc.volume(str(arg, 30))));
 ipcMain.handle('pc:lock', safe(() => pc.lock()));
 ipcMain.handle('pc:files', safe((_e, folder) => pc.files(str(folder, 60))));
+// pc:notes | pc:status | pc:clipboardRead | pc:clipboardWrite text
+// pc:close name really  (really=false only counts the windows, for BMO's "close it?" question)
+ipcMain.handle('pc:notes', safe(() => pc.readNotes()));
+ipcMain.handle('pc:status', safe(() => pc.status()));
+ipcMain.handle('pc:clipboardRead', safe(() => pc.clipboardRead()));
+ipcMain.handle('pc:clipboardWrite', safe((_e, text) => pc.clipboardWrite(str(text, 5000))));
+const ownXid = () => { try { return win ? win.getNativeWindowHandle().readUInt32LE(0) : 0; } catch { return 0; } };
+ipcMain.handle('pc:close', safe((_e, name, really) => pc.closeApp(str(name, 60), { really: really === true, ownXid: ownXid() })));
+// web:lookUp question home -> { ok, kind:'web', source, label, facts, url } (see src/modules/web.js)
+// web:open url -> opens a source page in the browser (http(s) only)
+ipcMain.handle('web:lookUp', safe((_e, question, home) => web.lookUp(str(question, 200), { home: str(home, 60) })));
+ipcMain.handle('web:open', safe((_e, url) => {
+  const u = new URL(str(url, 2000));
+  if (!/^https?:$/.test(u.protocol)) return { ok: false, error: 'not a web link' };
+  require('electron').shell.openExternal(u.href);
+  return { ok: true };
+}));
 ipcMain.handle('pc:reveal', safe((_e, file) => {
   // only files BMO made itself (notes, screenshots)
   const f = path.resolve(str(file, 500));

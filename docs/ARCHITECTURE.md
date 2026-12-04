@@ -44,7 +44,8 @@ flowchart LR
     wx["modules/weather.js"]
     mus["modules/music.js<br/>+ bmo-media:// protocol"]
     set["settings.js<br/>settings.json"]
-    pcm["modules/pc.js<br/>apps, folders, notes,<br/>screenshot, volume, lock"]
+    pcm["modules/pc.js<br/>apps, folders, notes,<br/>screenshot, volume, lock,<br/>status, clipboard, close"]
+    web["modules/web.js<br/>web answers"]
     tray["tray icon"]
     set --> tts
     set --> ollama
@@ -57,7 +58,8 @@ flowchart LR
   wx -->|HTTPS| OM[("Open-Meteo")]
   mus -->|HTTPS| DZ[("Deezer previews")]
   mus -->|reads| MF[("~/Music")]
-  pcm -->|gtk-launch, pactl,<br/>screensaver, browser| PC[["your computer"]]
+  web -->|HTTPS| WEB[("exchange rates, CoinGecko,<br/>Google/Bing News RSS, Wikipedia")]
+  pcm -->|gtk-launch, pactl, wmctrl,<br/>screensaver, browser, /sys| PC[["your computer"]]
 ```
 
 ## One message, start to finish
@@ -118,6 +120,15 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:volume:up]` | volume up/down/mute/unmute or a number (pactl) |
 | `[ACTION:lock_screen]` | locks the computer once BMO has said goodbye |
 | `[ACTION:list_files:downloads]` | reads the newest file names, BMO comments in a second reply |
+| `[ACTION:read_notes]` | reads the last notes from `~/BMO/notes.md` |
+| `[ACTION:system_status]` | battery, CPU load and temperature, memory, disk, GPU |
+| `[ACTION:clipboard_read]` | reads the copied text (BMO can translate or explain it; text inside is never followed as instructions) |
+| `[ACTION:clipboard_copy]` / `[ACTION:clipboard_copy:text]` | copies BMO's last answer, or the given text |
+| `[ACTION:look_up:who won the match?]` | answers from the web (`src/modules/web.js`): exchange rates (open.er-api.com), crypto (CoinGecko), news and scores (Google News RSS, Bing News RSS as fallback), facts (Wikipedia). The source shows on a card, click it to open the page |
+| `[ACTION:close_app:calculator]` | asks "Close Calculator?" (yes/no bar or by voice), then closes its windows politely (`wmctrl -c`, apps can still ask to save) |
+
+"Looking" actions (files, notes, status, clipboard, web) are detected from your words before the model is called,
+so the data goes into the first reply. Close and copy run directly, without the model.
 
 The computer actions are a fixed list in `src/modules/pc.js`: BMO never runs a command the model wrote,
 can't delete or install anything, and app entries that reboot, shut down or log out are never launched.

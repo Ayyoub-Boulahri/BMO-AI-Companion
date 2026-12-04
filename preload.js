@@ -70,6 +70,18 @@ contextBridge.exposeInMainWorld('bmo', {
     lock: () => ipcRenderer.invoke('pc:lock'),
     files: (folder) => ipcRenderer.invoke('pc:files', folder),
     reveal: (file) => ipcRenderer.invoke('pc:reveal', file),
+    notes: () => ipcRenderer.invoke('pc:notes'),
+    status: () => ipcRenderer.invoke('pc:status'),
+    clipboardRead: () => ipcRenderer.invoke('pc:clipboardRead'),
+    clipboardWrite: (text) => ipcRenderer.invoke('pc:clipboardWrite', text),
+    /** really=false: just count the app's windows (for the confirmation); true: close them */
+    close: (name, really) => ipcRenderer.invoke('pc:close', name, really),
+  },
+
+  web: {
+    /** @param home the friend's country, for "the dollar rate" -> Promise<{ ok, source, label, facts, url } | { ok: false, error }> */
+    lookUp: (question, home) => ipcRenderer.invoke('web:lookUp', question, home || ''),
+    open: (url) => ipcRenderer.invoke('web:open', url),
   },
 
   settings: {
