@@ -102,6 +102,7 @@ function parseDesktop(file) {
     name,
     generic: field('GenericName'),
     keywords: field('Keywords').split(';').filter(Boolean),
+    wmClass: field('StartupWMClass'), // window class, when it differs from the id
   };
 }
 
@@ -213,24 +214,93 @@ function note(text) {
   return { ok: true, kind: 'note', label: text, path: NOTES };
 }
 
-/** Screenshot of the screen BMO is on -> ~/Pictures/BMO Screenshots/. */
-async function screenshot(bounds) {
-  const display = bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
-  const { width, height } = display.size;
-  const f = display.scaleFactor || 1;
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: width * f, height: height * f } });
-  const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
-  if (!src || src.thumbnail.isEmpty()) return { ok: false, error: 'could not capture the screen' };
+// "screenshot of my screen" = the whole screen, not a window called "screen".
+const WHOLE_SCREEN_RE = /^(|screen|whole screen|full screen|entire screen|desktop|everything|all|my screen|the screen|computer|pc)$/;
+
+/** Open windows, topmost first: [{ xid, cls: ['org.gnome.Terminal', 'Gnome-terminal'], title, hidden }] (X11 only). */
+async function listWindows() {
+  const stack = await run('xprop', ['-root', '_NET_CLIENT_LIST_STACKING']);
+  const ids = (stack.match(/0x[0-9a-f]+/gi) || []).reverse();
+  const wins = await Promise.all(ids.map(async (id) => {
+    const out = await run('xprop', ['-id', id, 'WM_CLASS', '_NET_WM_NAME', '_NET_WM_STATE']).catch(() => '');
+    const cls = [...(out.match(/WM_CLASS[^=]*=(.*)/)?.[1] || '').matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+    const title = out.match(/_NET_WM_NAME[^=]*= "(.*)"/)?.[1] || '';
+    return { xid: parseInt(id, 16), cls, title, hidden: /_NET_WM_STATE_HIDDEN/.test(out) };
+  }));
+  return wins.filter((w) => w.cls.length);
+}
+
+/**
+ * The window for "chrome" / "the terminal" / "swisstransfer": the app's topmost window
+ * (matched by window class), else a window whose title contains the words.
+ * @returns {{ source, label } | { error }}
+ */
+async function findWindow(target) {
+  const q = norm(target).replace(/\b(the|my|current|this|window|tab|app|application|of|on|in|open|opened)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!q) return { error: 'no window named' };
+  const a = await findApp(q);
+  const grab = () => desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 3840, height: 2160 } });
+  let sources = await grab();
+  const notBmo = (title) => title !== 'BMO';
+  const byTitle = (title) => notBmo(title) && norm(title).includes(q);
+  try {
+    // X11: match the window class to the app's .desktop id / StartupWMClass ("google-chrome", "org.gnome.Terminal").
+    const wins = await listWindows();
+    const keys = a ? [a.id, a.wmClass, a.id.split('.').pop()].filter(Boolean).map((k) => k.toLowerCase()) : [];
+    const byApp = wins.find((w) => notBmo(w.title) && w.cls.some((c) => keys.includes(c.toLowerCase())));
+    const win = byApp || wins.find((w) => byTitle(w.title));
+    if (win) {
+      const label = byApp ? a.name : win.title.slice(0, 40);
+      // A minimized window can't be captured: bring it up first.
+      if (win.hidden && await run('wmctrl', ['-i', '-a', `0x${win.xid.toString(16)}`]).then(() => true, () => false)) {
+        await new Promise((r) => setTimeout(r, 600));
+        sources = await grab();
+      }
+      const source = sources.find((s) => s.id.startsWith(`window:${win.xid}:`));
+      if (source) return { source, label };
+      return { error: `the ${label} window is minimized`, minimized: true };
+    }
+  } catch { /* not X11: titles only */ }
+  const name = a ? norm(a.name) : null;
+  const source = sources.find((s) => notBmo(s.name) && name && norm(s.name).endsWith(name))
+    || sources.find((s) => byTitle(s.name));
+  if (!source) return { error: `no ${a ? a.name : target} window is open` };
+  return { source, label: name && norm(source.name).endsWith(name) ? a.name : source.name.slice(0, 40) };
+}
+
+/**
+ * Screenshot -> ~/Pictures/BMO Screenshots/.
+ * @param bounds BMO's window bounds (which screen to capture)
+ * @param target '' for the whole screen, or an app / window title ("chrome") for one window
+ */
+async function screenshot(bounds, target = '') {
+  let image;
+  let what = 'screen';
+  if (WHOLE_SCREEN_RE.test(norm(target))) {
+    const display = bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
+    const { width, height } = display.size;
+    const f = display.scaleFactor || 1;
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: width * f, height: height * f } });
+    const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+    image = src?.thumbnail;
+  } else {
+    const found = await findWindow(target);
+    if (found.error) return { ok: false, error: found.error, notFound: !found.minimized, minimized: !!found.minimized };
+    image = found.source.thumbnail;
+    what = found.label;
+  }
+  if (!image || image.isEmpty()) return { ok: false, error: `could not capture the ${what} (is it minimized?)` };
   let pictures;
   try { pictures = app.getPath('pictures'); } catch { pictures = HOME; }
   const dir = path.join(pictures, 'BMO Screenshots');
   fs.mkdirSync(dir, { recursive: true });
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
-  const name = `screenshot-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
+  const slug = what === 'screen' ? 'screenshot' : norm(what).replace(/ /g, '-').slice(0, 30) || 'window';
+  const name = `${slug}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
   const file = path.join(dir, name);
-  fs.writeFileSync(file, src.thumbnail.toPNG());
-  return { ok: true, kind: 'screenshot', label: name, path: file };
+  fs.writeFileSync(file, image.toPNG());
+  return { ok: true, kind: 'screenshot', label: what === 'screen' ? name : `${what} window`, path: file };
 }
 
 /** "50" / "up" / "down" / "mute" / "unmute" -> { ok, level, muted } */

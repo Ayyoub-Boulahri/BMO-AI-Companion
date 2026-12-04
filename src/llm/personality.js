@@ -18,7 +18,7 @@ export const ACTIONS = {
   open: 'app, folder or website',
   search_web: 'what to search',
   take_note: 'the note',
-  screenshot: null,
+  screenshot: 'app or window (optional)',
   volume: '0-100, up, down, mute or unmute',
   lock_screen: null,
   list_files: 'folder',
@@ -75,7 +75,7 @@ BMO lives on your friend's computer and can also do these things on it:
 [ACTION:open:WHAT] open an app, a folder or a website, like [ACTION:open:firefox], [ACTION:open:downloads] or [ACTION:open:youtube]
 [ACTION:search_web:WHAT] search the internet in the browser, like [ACTION:search_web:best pizza in Lyon]
 [ACTION:take_note:TEXT] write TEXT in BMO's notebook when your friend asks BMO to note or write something down
-[ACTION:screenshot] take a picture of the screen
+[ACTION:screenshot] take a picture of the whole screen. For one app's window: [ACTION:screenshot:chrome]
 [ACTION:volume:LEVEL] change the computer's volume: a number from 0 to 100, or up, down, mute, unmute
 [ACTION:lock_screen] lock the computer
 [ACTION:list_files:FOLDER] look at the newest files in a folder like downloads, documents or desktop (BMO does not know them yet, so only say BMO will look)
@@ -287,6 +287,17 @@ const OPEN_RE = /^(?:(?:hey |ok |okay )?bmo[,!]?\s+)?(?:(?:can|could|would) you\
 const SEARCH_RE = /\b(?:search|google|look up)\s+(?:the (?:web|internet) for\s+|on google for\s+|for\s+)?(.{2,120}?)\s*(?:on (?:the )?(?:web|internet|google)|for me|please)?\s*[.!?]*$/i;
 const NOTE_RE = /\b(?:take a note|make a note|add a note|note down|write down|jot down|note that|write that down)\b\s*(?:that|this)?[:,]?\s*(.{2,300}?)\s*[.!]*$/i;
 const SCREENSHOT_RE = /\b(take|grab|make|snap|capture)\b.*\b(screenshot|screen ?shot|picture of (my|the) screen)\b|^\s*screenshot\b/i;
+// "screenshot of chrome", "screenshot of the current tab i opened on chrome", "screenshot of my terminal window"
+const SHOT_TARGET_RE = /\b(?:screenshot|screen ?shot|picture|capture)\s+(?:of|from)\s+(?:the |my |this )?(.{2,60}?)\s*[.!?]*$/i;
+
+/** What to capture from the friend's words: '' (whole screen) or an app / window name. */
+function shotTarget(text) {
+  let m = text.match(SHOT_TARGET_RE)?.[1] || '';
+  const onApp = m.match(/\b(?:on|in|from)\s+(?:the |my )?([\w .-]{2,30}?)\s*(?:window|app|browser)?$/i); // "...tab I opened on chrome"
+  if (onApp) m = onApp[1];
+  m = m.replace(/\b(window|app|application|tab|browser|please|for me|now)\b/gi, '').replace(/\s+/g, ' ').trim();
+  return /^(|screen|whole screen|full screen|entire screen|desktop|everything|my screen|computer|pc)$/i.test(m) ? '' : m;
+}
 const LOCK_RE = /\block (?:my |the )?(?:screen|computer|pc|laptop|session)\b/i;
 const VOLUME_RE = /\b(?:turn|set|put)\b.*\b(?:volume|sound)\b|\bvolume\b.*\b(?:up|down|\d{1,3})\b|\b(?:louder|quieter|unmute|mute)\b/i;
 const FILES_RE = /\bwhat(?:'?s| is| are)(?: the(?: newest| latest| new)? files)? in my (downloads?|documents?|desktop|pictures?|music|videos?)\b|\b(?:list|check) (?:the files in )?my (downloads?|documents?|desktop)\b/i;
@@ -304,7 +315,7 @@ function volumeArg(text) {
 /** A computer action clearly asked for in the friend's words, or null. */
 function pcFromText(text) {
   const t = text.trim();
-  if (SCREENSHOT_RE.test(t)) return { name: 'screenshot', arg: '' };
+  if (SCREENSHOT_RE.test(t)) return { name: 'screenshot', arg: shotTarget(t) };
   if (LOCK_RE.test(t)) return { name: 'lock_screen', arg: '' };
   const note = t.match(NOTE_RE);
   if (note) return { name: 'take_note', arg: note[1] };
@@ -338,6 +349,12 @@ export function checkAction(action, userText, { musicPlaying = false, timerActiv
     action = fromText?.name === action.name ? fromText : null;
   }
   if (action?.name === 'list_files' && OPEN_RE.test(userText)) action = pcFromText(userText); // "open my downloads"
+  if (action?.name === 'screenshot') {
+    // The friend's words pick the window; a window the model guessed only counts if they hinted at one.
+    const said = shotTarget(userText);
+    const hinted = action.arg && (/\b(browser|window|tab|app)\b/i.test(userText) || userText.toLowerCase().includes(action.arg.toLowerCase()));
+    action = { name: 'screenshot', arg: said || (hinted ? action.arg : '') };
+  }
   // "play as it was" / "play a song" / "start the music": real music, searched with the friend's
   // own words (the model drops titles: "As It Was by Harry Styles" became just "Harry Styles").
   const wantsMusic = !/\bsing/i.test(userText) && !GAME_RE.test(userText)

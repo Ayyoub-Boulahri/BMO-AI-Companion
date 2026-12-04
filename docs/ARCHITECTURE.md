@@ -114,7 +114,7 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:open:firefox]` | opens a folder (downloads, documents...), an installed app, or a website (youtube, github.com...) |
 | `[ACTION:search_web:pizza in Lyon]` | web search in your browser |
 | `[ACTION:take_note:buy milk]` | adds a line to `~/BMO/notes.md` |
-| `[ACTION:screenshot]` | saves the screen to `~/Pictures/BMO Screenshots/` (after BMO says cheese) |
+| `[ACTION:screenshot]` / `[ACTION:screenshot:chrome]` | saves the whole screen, or one app's window (found by its X11 window class, minimized ones are raised first), to `~/Pictures/BMO Screenshots/` |
 | `[ACTION:volume:up]` | volume up/down/mute/unmute or a number (pactl) |
 | `[ACTION:lock_screen]` | locks the computer once BMO has said goodbye |
 | `[ACTION:list_files:downloads]` | reads the newest file names, BMO comments in a second reply |

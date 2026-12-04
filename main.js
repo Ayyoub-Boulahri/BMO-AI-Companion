@@ -158,7 +158,7 @@ ipcMain.handle('music:status', () => music.status());
 
 // ---------- PC actions IPC ----------
 // Fixed actions only (see src/modules/pc.js); each resolves { ok, kind, label, ... } or { ok: false, error }.
-// pc:open what | pc:search query | pc:note text | pc:screenshot | pc:volume arg | pc:lock | pc:files folder
+// pc:open what | pc:search query | pc:note text | pc:screenshot window? | pc:volume arg | pc:lock | pc:files folder
 const str = (v, max = 200) => String(v ?? '').slice(0, max);
 const safe = (fn) => async (...args) => {
   try { return await fn(...args); } catch (err) { console.warn('[BMO] pc action failed:', err.message); return { ok: false, error: err.message }; }
@@ -166,7 +166,7 @@ const safe = (fn) => async (...args) => {
 ipcMain.handle('pc:open', safe((_e, what) => pc.open(str(what))));
 ipcMain.handle('pc:search', safe((_e, q) => pc.search(str(q))));
 ipcMain.handle('pc:note', safe((_e, text) => pc.note(str(text, 500))));
-ipcMain.handle('pc:screenshot', safe(() => pc.screenshot(win?.getBounds())));
+ipcMain.handle('pc:screenshot', safe((_e, target) => pc.screenshot(win?.getBounds(), str(target, 80))));
 ipcMain.handle('pc:volume', safe((_e, arg) => pc.volume(str(arg, 30))));
 ipcMain.handle('pc:lock', safe(() => pc.lock()));
 ipcMain.handle('pc:files', safe((_e, folder) => pc.files(str(folder, 60))));

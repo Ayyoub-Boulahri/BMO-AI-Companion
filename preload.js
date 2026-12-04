@@ -64,7 +64,8 @@ contextBridge.exposeInMainWorld('bmo', {
     open: (what) => ipcRenderer.invoke('pc:open', what),
     search: (query) => ipcRenderer.invoke('pc:search', query),
     note: (text) => ipcRenderer.invoke('pc:note', text),
-    screenshot: () => ipcRenderer.invoke('pc:screenshot'),
+    /** @param target '' = whole screen, or an app / window title ("chrome") */
+    screenshot: (target) => ipcRenderer.invoke('pc:screenshot', target || ''),
     volume: (arg) => ipcRenderer.invoke('pc:volume', arg),
     lock: () => ipcRenderer.invoke('pc:lock'),
     files: (folder) => ipcRenderer.invoke('pc:files', folder),

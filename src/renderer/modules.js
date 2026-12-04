@@ -293,12 +293,15 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
     return bmoSays(lines[name]);
   }
 
-  async function screenshot(t, finished) {
+  /** @param target '' for the whole screen, or an app / window title for one window */
+  async function screenshot(target, t, finished) {
     await finished; // "say cheese" first
     if (t !== turn()) return;
-    const res = await window.bmo.pc.screenshot().catch((err) => ({ ok: false, error: err.message }));
+    const res = await window.bmo.pc.screenshot(target).catch((err) => ({ ok: false, error: err.message }));
     if (!res.ok) {
       sfx.play('error');
+      if (res.notFound) return bmoSays({ emotion: 'confused', text: `BMO looked for the ${target} window, but it is not open. Can you open it first?` });
+      if (res.minimized || /minimized/.test(res.error)) return bmoSays({ emotion: 'confused', text: `The ${target || 'screen'} is hiding! BMO cannot take a picture of a minimized window.` });
       return bmoSays({ emotion: 'sad', text: 'BMO tried to take a picture, but the screen was too shy.' });
     }
     sfx.play('shutter');
@@ -362,7 +365,7 @@ export function createModules({ face, sfx, bmoSays, ask, turn }) {
         case 'sing': return sing(t, finished);
         case 'open': case 'search_web': case 'take_note': case 'volume':
           return arg ? pcAction(name, arg, t, finished) : undefined;
-        case 'screenshot': return screenshot(t, finished);
+        case 'screenshot': return screenshot(arg, t, finished);
         case 'lock_screen': return lockScreen(t, finished);
         case 'list_files': return listFiles(arg, t, finished);
         default: return undefined;
