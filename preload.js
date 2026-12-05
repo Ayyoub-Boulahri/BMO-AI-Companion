@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('bmo', {
     clipboardWrite: (text) => ipcRenderer.invoke('pc:clipboardWrite', text),
     /** really=false: just count the app's windows (for the confirmation); true: close them */
     close: (name, really) => ipcRenderer.invoke('pc:close', name, really),
+    create: (type, where, name, text) => ipcRenderer.invoke('pc:create', type, where, name, text),
   },
 
   web: {

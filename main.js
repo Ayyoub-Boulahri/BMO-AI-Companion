@@ -179,6 +179,12 @@ ipcMain.handle('pc:clipboardRead', safe(() => pc.clipboardRead()));
 ipcMain.handle('pc:clipboardWrite', safe((_e, text) => pc.clipboardWrite(str(text, 5000))));
 const ownXid = () => { try { return win ? win.getNativeWindowHandle().readUInt32LE(0) : 0; } catch { return 0; } };
 ipcMain.handle('pc:close', safe((_e, name, really) => pc.closeApp(str(name, 60), { really: really === true, ownXid: ownXid() })));
+// pc:create 'file'|'folder' where name text -> a new file/folder in desktop, documents, downloads or ~/BMO (never overwrites)
+ipcMain.handle('pc:create', safe((_e, type, where, name, text) => {
+  if (type === 'file') return pc.createFile(str(where, 60), str(name, 80), str(text, 5000));
+  if (type === 'folder') return pc.createFolder(str(where, 60), str(name, 80));
+  return { ok: false, error: 'unknown type' };
+}));
 // web:lookUp question home -> { ok, kind:'web', source, label, facts, url } (see src/modules/web.js)
 // web:open url -> opens a source page in the browser (http(s) only)
 ipcMain.handle('web:lookUp', safe((_e, question, home) => web.lookUp(str(question, 200), { home: str(home, 60) })));
@@ -189,9 +195,13 @@ ipcMain.handle('web:open', safe((_e, url) => {
   return { ok: true };
 }));
 ipcMain.handle('pc:reveal', safe((_e, file) => {
-  // only files BMO made itself (notes, screenshots)
+  // only files BMO made itself: notes, screenshots, and files/folders it created
   const f = path.resolve(str(file, 500));
-  if (!f.startsWith(pc.BMO_DIR) && !f.includes(`${path.sep}BMO Screenshots${path.sep}`)) return { ok: false, error: 'not allowed' };
+  const created = pc.CREATE_IN.map((n) => pc.findFolder(n)?.[1]).filter(Boolean);
+  const allowed = f.startsWith(pc.BMO_DIR)
+    || f.includes(`${path.sep}BMO Screenshots${path.sep}`)
+    || created.some((dir) => f.startsWith(dir + path.sep));
+  if (!allowed) return { ok: false, error: 'not allowed' };
   require('electron').shell.showItemInFolder(f);
   return { ok: true };
 }));

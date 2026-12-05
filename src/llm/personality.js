@@ -28,6 +28,7 @@ export const ACTIONS = {
   clipboard_read: null,
   clipboard_copy: 'text (optional)',
   look_up: 'question',
+  create_folder: 'folder|name', create_file: 'folder|name|text (optional)'
 };
 
 const HISTORY_TURNS = 12; // messages sent back to the model
@@ -91,6 +92,8 @@ BMO lives on your friend's computer and can also do these things on it:
 [ACTION:system_status] check the computer: battery, how busy and hot it is, memory, disk space (only say BMO will check)
 [ACTION:clipboard_read] look at what your friend copied (only say BMO will look)
 [ACTION:clipboard_copy] copy BMO's last answer so your friend can paste it. To copy something else: [ACTION:clipboard_copy:TEXT]
+[ACTION:create_folder:desktop|projects] make a new folder in desktop, documents, downloads or bmo
+[ACTION:create_file:desktop|ideas.txt|TEXT] make a new text file there; TEXT (optional) is what goes in it
 BMO cannot do anything else on the computer (no deleting, no installing, no commands). If asked, say BMO cannot do that yet.
 
 EXAMPLES:
@@ -123,6 +126,12 @@ User: Write down that I need to buy milk
 
 User: What is the capital of Japan?
 [EMOTION:excited] Ooh, BMO knows! It is Tokyo! BMO wants to visit Tokyo and play all the arcade games!
+
+User: Make a folder called projects on my desktop
+[EMOTION:excited] Beep boop! BMO is making a projects folder on your desktop! [ACTION:create_folder:desktop|projects]
+
+User: Create a file named ideas in my documents and write "learn guitar" in it
+[EMOTION:proud] Okay! BMO is making ideas.txt in your documents with "learn guitar" inside! [ACTION:create_file:documents|ideas.txt|learn guitar]
 
 CONTEXT: ${[timeContext(), ...context].join('\n')}`;
 }
@@ -298,6 +307,8 @@ const NEEDS = {
   system_status: /\b(battery|charge|charging|plugged|cpu|processor|ram|memory|disk|storage|space|system|computer|pc|laptop|temperature|temp|hot|heat|gpu|uptime|status|slow|fan)\b/i,
   clipboard_read: /\b(clipboard|copied|paste|pasted)\b/i,
   clipboard_copy: /\b(copy|clipboard)\b/i,
+  create_folder: /\b(create|make|new|add)\b.*\b(folder|directory)\b/i,
+  create_file:   /\b(create|make|new|add)\b.*\b(file|\.txt|\.md)\b/i,
 };
 
 // Computer actions from the friend's own words, when the model forgot the tag.
@@ -368,7 +379,7 @@ function pcFromText(text) {
   if (copy) return { name: 'clipboard_copy', arg: copy[1] || copy[2] || '' };
   if (CLIP_READ_RE.test(t)) return { name: 'clipboard_read', arg: '' };
   const close = t.match(CLOSE_RE);
-  if (close && !/\b(timer|alarm|music|song|door|eyes?|mouth|bmo|yourself|notebook|game)\b/i.test(close[1])) return { name: 'close_app', arg: close[1] };
+  if (close &&!/\b(timer|alarm|music|song|door|eyes?|mouth|bmo|yourself|notebook|game)\b/i.test(close[1])) return { name: 'close_app', arg: close[1] };
   if (STATUS_RE.test(t)) return { name: 'system_status', arg: '' };
   const open = t.match(OPEN_RE);
   if (open && open[1].split(/\s+/).length <= 4 && !/\b(timer|alarm|game|music|song|door|window|eyes?|mind|heart|mouth)\b/i.test(open[1])) {

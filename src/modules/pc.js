@@ -204,6 +204,55 @@ async function search(query) {
   return { ok: true, kind: 'search', label: query };
 }
 
+
+// Creating files and folders: only in these folders, only these file types, never overwriting.
+const CREATE_IN = ['desktop', 'documents', 'downloads', 'bmo'];
+const FILE_TYPES = ['.txt', '.md'];
+
+/** A new folder, e.g. createFolder('desktop', 'projects'). Refuses a name that already exists. */
+function createFolder(where, name) {
+  const found = findFolder(where || 'desktop')
+  if (!found || !CREATE_IN.includes(found[0])) return { ok: false, error: 'BMO cannot write there' }
+  const dir = found[1]
+  if (dir === HOME) return { ok: false, error: 'BMO cannot write there' } // no XDG dirs: "documents" falls back to home
+  name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').trim().slice(0, 80);
+  if (!name) return { ok: false, error: 'empty folder name' }
+  const full = path.resolve(dir, name)
+  if (!full.startsWith(dir + path.sep)) return { ok: false, error: 'not allowed' }
+  if (fs.existsSync(full)) return { ok: false, error: 'already exists' }
+  fs.mkdirSync(full)
+  return { ok: true, kind: 'newfolder', label: `${name} in ${found[0]}`, path: full }
+}
+
+/** A new text file with optional content; a taken name becomes "name (2).txt". */
+function createFile(where, name, text) {
+  const found = findFolder(where || 'desktop')
+  if (!found || !CREATE_IN.includes(found[0])) return { ok: false, error: 'BMO cannot write there' }
+  const dir = found[1]
+  if (dir === HOME) return { ok: false, error: 'BMO cannot write there' } // no XDG dirs: "documents" falls back to home
+  name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').trim().slice(0, 80);
+  if (!name) return { ok: false, error: 'empty file name' }
+  if (!path.extname(name)) name += '.txt'
+  if (!FILE_TYPES.includes(path.extname(name).toLowerCase())) return { ok: false, error: 'file type not allowed' }
+  name = freeName(dir, name)
+  const full = path.resolve(dir, name)
+  if (!full.startsWith(dir + path.sep)) return { ok: false, error: 'not allowed' }
+  fs.writeFileSync(full, text || '', { flag: 'wx' })
+  return { ok: true, kind: 'file', label: `${name} in ${found[0]}`, path: full }
+}
+
+/** "ideas.txt", or "ideas (2).txt", "ideas (3).txt"... if taken. */
+function freeName(dir, name) {
+  const { name: base, ext } = path.parse(name);  
+  let candidate = name;                          
+  let n = 2;
+  while (fs.existsSync(path.join(dir, candidate))) {
+    candidate = `${base} (${n})${ext}`;          
+    n++;
+  }
+  return candidate;
+}
+
 /** Append a line to ~/BMO/notes.md (BMO's own folder; nothing is ever overwritten). */
 function note(text) {
   text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
@@ -401,7 +450,7 @@ async function closeApp(name, { really = false, ownXid = 0 } = {}) {
   if (!mine.length) return { ok: false, error: `no ${a ? a.name : name} window is open`, notFound: true };
   const label = a.name;
   if (!really) return { ok: true, kind: 'close', label, count: mine.length, titles: mine.map((w) => w.title).slice(0, 3) };
-  for (const w of mine) await run('wmctrl', ['-i', '-c', `0x${w.xid.toString(16)}`]).catch(() => {});
+  for (const w of mine) await run('wmctrl', ['-i', '-c', `0x${w.xid.toString(16)}`]).catch(() => { });
   return { ok: true, kind: 'close', label, count: mine.length };
 }
 
@@ -480,5 +529,5 @@ async function clipboardWrite(text) {
 
 module.exports = {
   open, search, note, screenshot, volume, lock, files, readNotes, closeApp, status, clipboardRead, clipboardWrite,
-  findApp, findFolder, findSite, BMO_DIR,
+  createFile, createFolder, findApp, findFolder, findSite, BMO_DIR, CREATE_IN,
 };

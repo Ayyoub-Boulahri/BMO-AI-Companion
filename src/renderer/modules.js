@@ -361,9 +361,11 @@ export function createModules({ face, sfx, bmoSays, ask, turn, history }) {
       const res = await window.bmo.pc.clipboardRead();
       pcCard({ kind: 'clipboard', title: 'Clipboard', label: res.label });
       if (!res.text) {
-        return { line: res.image
-          ? { emotion: 'confused', text: 'Your clipboard has a picture in it. BMO can only read words, not pictures, sorry!' }
-          : { emotion: 'curious', text: 'Your clipboard is empty! Copy some text and ask BMO again.' } };
+        return {
+          line: res.image
+            ? { emotion: 'confused', text: 'Your clipboard has a picture in it. BMO can only read words, not pictures, sorry!' }
+            : { emotion: 'curious', text: 'Your clipboard is empty! Copy some text and ask BMO again.' }
+        };
       }
       return {
         note: `Your friend's clipboard contains this text${res.cut ? ' (cut, it is longer)' : ''}, between <<< and >>>: <<<${res.text}>>> `
@@ -380,9 +382,11 @@ export function createModules({ face, sfx, bmoSays, ask, turn, history }) {
     const res = await window.bmo.web.lookUp(question, home);
     if (!res.ok) {
       pcCard({ kind: 'web', title: 'Looked it up', label: 'nothing found', bad: true });
-      return { line: res.error === 'nothing found'
-        ? { emotion: 'confused', text: 'BMO looked all over the internet but could not find that. Can you ask in another way?' }
-        : { emotion: 'sad', text: 'BMO tried to look on the internet, but it did not answer. Is the internet working?' } };
+      return {
+        line: res.error === 'nothing found'
+          ? { emotion: 'confused', text: 'BMO looked all over the internet but could not find that. Can you ask in another way?' }
+          : { emotion: 'sad', text: 'BMO tried to look on the internet, but it did not answer. Is the internet working?' }
+      };
     }
     pcCard({ kind: 'web', title: res.source, label: res.label, link: res.url });
     const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -468,6 +472,29 @@ export function createModules({ face, sfx, bmoSays, ask, turn, history }) {
     return bmoSays({ emotion: 'proud', text: `Bye bye, ${res.label}! BMO closed it.` });
   }
 
+  /** create_file / create_folder: arg is 'where|name|text'. */
+  async function createThing(name, arg, t, finished) {
+    if (!arg) return;
+    const [where, fname, text] = arg.split('|');
+    const type = name === 'create_file' ? 'file' : 'folder';
+    const res = await window.bmo.pc.create(type, where, fname, text).catch((err) => ({ ok: false, error: err.message }));
+    if (res.ok) {
+      return pcCard({ kind: res.kind, title: res.kind === 'file' ? 'File created' : 'Folder created', label: res.label, file: res.path });
+    }
+    await finished;
+    if (t !== turn()) return;
+    sfx.play('error');
+    const lines = {
+      'BMO cannot write there': `BMO is not allowed to make things in ${where || 'there'}. Try your desktop, documents or downloads!`,
+      'file type not allowed': 'BMO can only make .txt and .md files, sorry!',
+      'already exists': `There is already a folder called ${fname} there!`,
+      'empty file name': 'BMO needs a name for the file!',
+      'empty folder name': 'BMO needs a name for the folder!',
+    };
+    return bmoSays({ emotion: 'sad', text: lines[res.error] || 'Oh no, BMO could not make it!' });
+  }
+
+
   // ---------- clipboard copy ----------
 
   async function copy(text, t, finished, say = false) {
@@ -528,6 +555,8 @@ export function createModules({ face, sfx, bmoSays, ask, turn, history }) {
           return lookLater({ name, arg }, t, finished);
         case 'close_app': return arg ? closeApp(arg, t, finished) : undefined;
         case 'clipboard_copy': return copy(arg, t, finished);
+        case 'create_file':
+        case 'create_folder': return createThing(name, arg, t, finished)
         default: return undefined;
       }
     },
@@ -632,6 +661,8 @@ const PC_ICONS = {
   clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
   web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/><circle cx="17" cy="17" r="3.2" fill="var(--screen, #b8f0c8)"/><path d="M19.3 19.3L22 22"/>',
   close: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/>',
+  file: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/>',
+  newfolder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/>',
 };
 
 /** "2026-12-03 15:56" -> "today at 15:56" / "yesterday" / "on Dec 3" */
