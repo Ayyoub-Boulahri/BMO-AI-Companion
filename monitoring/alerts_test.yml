@@ -1,0 +1,76 @@
+# Unit tests for alerts.yml: checks when alerts fire and the exact sentences BMO says.
+# Run: docker run --rm -v "$PWD/monitoring:/m:ro" --entrypoint promtool \
+#        prom/prometheus:v3.16.0 test rules /m/alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: disk under 3 GB for 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'system_filesystem_usage_bytes{state="free", mountpoint="/"}'
+        values: "2100000000x10"
+      - series: 'system_filesystem_usage_bytes{state="free", mountpoint="/boot/efi"}'
+        values: "160000000x10" # tiny boot partition: never alerts
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DiskAlmostFull
+        exp_alerts: [] # not yet: needs 5 minutes
+      - eval_time: 6m
+        alertname: DiskAlmostFull
+        exp_alerts:
+          - exp_labels: { severity: critical, state: free, mountpoint: / }
+            exp_annotations:
+              summary: "The disk is almost full: only 2.1GB left."
+              fix: "Empty the trash and the Downloads folder. If you build Docker images, docker builder prune frees a lot too."
+              resolved: "The disk has enough free space again."
+
+  - name: low battery only when not plugged in
+    interval: 1m
+    input_series:
+      - series: 'bmo_battery_level_percent{job="bmo"}'
+        values: "12x10"
+      - series: 'bmo_battery_plugged_in{job="bmo"}'
+        values: "1 1 1 1 0 0 0 0 0 0 0" # charger unplugged at 4m
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BatteryLow
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BatteryLow
+        exp_alerts:
+          - exp_labels: { severity: critical, job: bmo }
+            exp_annotations:
+              summary: "The battery is low: 12 percent and not charging."
+              fix: "Plug in the charger soon, or save your work."
+              resolved: "The battery is fine now."
+
+  - name: memory says it affects BMO
+    interval: 1m
+    input_series:
+      - series: 'system_memory_utilization_ratio{state="used"}'
+        values: "0.95x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MemoryAlmostFull
+        exp_alerts:
+          - exp_labels: { severity: warning, affects_bmo: "yes" }
+            exp_annotations:
+              summary: "The computer's memory is 95% full, so BMO's brain may get slow."
+              fix: "Close apps you are not using, especially browser tabs and games. A smaller AI model also helps."
+              resolved: "Memory is back to normal."
+
+  - name: voice failures name the right part
+    interval: 1m
+    input_series:
+      - series: 'bmo_voice_duration_seconds_count{kind="tts", outcome="error"}'
+        values: "0 1 2 3 4 5"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BmoVoiceFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: tts }
+            exp_annotations:
+              summary: "BMO's voice keeps failing."
+              fix: "Check the internet connection. If it is fine, the voice needs an update: rebuild the voice container."
+              resolved: "BMO's voice works again."

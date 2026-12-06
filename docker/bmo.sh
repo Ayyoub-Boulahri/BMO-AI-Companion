@@ -8,6 +8,7 @@
 #   bmo.sh status
 #   bmo.sh logs
 #   bmo.sh dashboard   open Grafana (starts the monitoring containers if needed)
+#   bmo.sh test-alert  send a fake alert, to hear BMO say it (it clears after 2 minutes)
 #   bmo.sh uninstall [--purge]   remove shortcuts and containers (--purge: also the downloaded models)
 # Quitting BMO from its tray menu stops the containers too.
 set -uo pipefail
@@ -26,7 +27,7 @@ if [ -f "$DOCKER_DIR/.env" ]; then set -a; . "$DOCKER_DIR/.env"; set +a; fi
 # Lets stop/down/ps include the monitoring containers too (start names its services).
 export COMPOSE_PROFILES=monitoring
 GRAFANA_URL=http://localhost:3030
-MONITORING_SERVICES="otel-collector prometheus loki grafana"
+MONITORING_SERVICES="otel-collector prometheus alertmanager loki grafana"
 
 # Messages go to the terminal, or to a desktop notification when started from a shortcut.
 say() {
@@ -56,11 +57,24 @@ wait_ollama() {
 app_env() {
   export OLLAMA_HOST=http://127.0.0.1:11434
   if [ "$BMO_VOICE" = 1 ]; then export BMO_VOICE_CONTAINER=bmo-voice; fi
-  if [ "$BMO_MONITORING" = 1 ]; then export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318; fi
+  if [ "$BMO_MONITORING" = 1 ]; then
+    export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+    export BMO_ALERTMANAGER_URL=http://127.0.0.1:9093 # BMO says the alerts out loud
+  fi
+}
+
+# Ubuntu 23.10+: Electron aborts at start unless chrome-sandbox is root-owned and setuid
+# (install.sh sets it up; npm install resets it).
+sandbox_ok() {
+  local sb="$ROOT/node_modules/electron/dist/chrome-sandbox"
+  [ -f "$sb" ] || return 0
+  [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || return 0
+  [ "$(stat -c '%u %a' "$sb")" = "0 4755" ]
 }
 
 start() {
   [ -x "$ELECTRON" ] || { say "BMO isn't installed yet. Run docker/install.sh first."; exit 1; }
+  sandbox_ok || { say "BMO can't start until Electron's sandbox is set up: run docker/install.sh again."; exit 1; }
   if running; then
     # Already running (maybe hidden in the tray): a second launch just shows the window.
     app_env; cd "$ROOT" && "$ELECTRON" . >/dev/null 2>&1
@@ -90,6 +104,21 @@ dashboard() {
   for _ in $(seq 1 30); do curl -sf "$GRAFANA_URL/api/health" >/dev/null 2>&1 && break; sleep 1; done
   echo "BMO: dashboard on $GRAFANA_URL"
   xdg-open "$GRAFANA_URL" >/dev/null 2>&1 &
+}
+
+test_alert() {
+  local ends
+  ends="$(date -u -d '+2 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  curl -sf -X POST -H 'Content-Type: application/json' http://127.0.0.1:9093/api/v2/alerts -d '[{
+    "labels": { "alertname": "BmoTestAlert", "severity": "warning" },
+    "annotations": {
+      "summary": "This is a test alert from the monitoring stack.",
+      "fix": "Nothing to do, it goes away by itself in two minutes.",
+      "resolved": "The test alert is over."
+    },
+    "endsAt": "'"$ends"'"
+  }]' >/dev/null || { say "Couldn't reach Alertmanager. Start BMO with monitoring first."; exit 1; }
+  echo "BMO: test alert sent. BMO says it within ~15 s, and that it's over after 2 minutes."
 }
 
 stop_services() {
@@ -129,7 +158,8 @@ case "${1:-start}" in
   status) status ;;
   logs) tail -n 60 "$LOG" ;;
   dashboard) dashboard ;;
+  test-alert) test_alert ;;
   stop-services) stop_services ;;
   uninstall) uninstall "${2:-}" ;;
-  *) echo "usage: $0 {start [--monitoring]|stop|restart|status|logs|dashboard|uninstall [--purge]}"; exit 2 ;;
+  *) echo "usage: $0 {start [--monitoring]|stop|restart|status|logs|dashboard|test-alert|uninstall [--purge]}"; exit 2 ;;
 esac

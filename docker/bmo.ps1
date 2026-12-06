@@ -7,10 +7,11 @@
 #   bmo.ps1 status
 #   bmo.ps1 logs
 #   bmo.ps1 dashboard   open Grafana (starts the monitoring containers if needed)
+#   bmo.ps1 test-alert  send a fake alert, to hear BMO say it (it clears after 2 minutes)
 #   bmo.ps1 uninstall [-Purge]   remove shortcuts and containers (-Purge: also the downloaded models)
 # Quitting BMO from its tray menu stops the containers too.
 param(
-  [ValidateSet('start', 'stop', 'restart', 'status', 'logs', 'dashboard', 'uninstall', 'watch')]
+  [ValidateSet('start', 'stop', 'restart', 'status', 'logs', 'dashboard', 'test-alert', 'uninstall', 'watch')]
   [string]$Action = 'start',
   [int]$WatchPid = 0,
   [switch]$Monitoring,
@@ -37,7 +38,7 @@ $WithMonitoring = $Monitoring -or $Config.BMO_MONITORING -eq '1'
 # Lets stop/down/ps include the monitoring containers too (start names its services).
 $env:COMPOSE_PROFILES = 'monitoring'
 $GrafanaUrl = 'http://localhost:3030'
-$MonitoringServices = @('otel-collector', 'prometheus', 'loki', 'grafana')
+$MonitoringServices = @('otel-collector', 'prometheus', 'alertmanager', 'loki', 'grafana')
 
 # Messages go to the console, plus a pop-up for problems (shortcuts run without a console).
 function Say([string]$Msg, [switch]$Problem) {
@@ -65,7 +66,10 @@ function Set-AppEnv {
   $env:OLLAMA_HOST = 'http://127.0.0.1:11434'
   if ($Config.BMO_STT_MODEL) { $env:BMO_STT_MODEL = $Config.BMO_STT_MODEL }
   if ($Voice) { $env:BMO_VOICE_CONTAINER = 'bmo-voice' }
-  if ($WithMonitoring) { $env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318' }
+  if ($WithMonitoring) {
+    $env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318'
+    $env:BMO_ALERTMANAGER_URL = 'http://127.0.0.1:9093' # BMO says the alerts out loud
+  }
 }
 
 function Start-Bmo {
@@ -112,6 +116,23 @@ function Open-Dashboard {
   Start-Process $GrafanaUrl
 }
 
+function Send-TestAlert {
+  $alert = @(@{
+      labels      = @{ alertname = 'BmoTestAlert'; severity = 'warning' }
+      annotations = @{
+        summary  = 'This is a test alert from the monitoring stack.'
+        fix      = 'Nothing to do, it goes away by itself in two minutes.'
+        resolved = 'The test alert is over.'
+      }
+      endsAt      = (Get-Date).ToUniversalTime().AddMinutes(2).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    })
+  try {
+    Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:9093/api/v2/alerts' -ContentType 'application/json' `
+      -Body (ConvertTo-Json -InputObject $alert -Depth 5) | Out-Null
+  } catch { Say "Couldn't reach Alertmanager. Start BMO with monitoring first." -Problem; exit 1 }
+  Write-Host "BMO: test alert sent. BMO says it within ~15 s, and that it's over after 2 minutes."
+}
+
 function Stop-Services {
   [void](Invoke-Compose @('stop'))
   Remove-Item $PidFile -ErrorAction SilentlyContinue
@@ -149,6 +170,7 @@ switch ($Action) {
   }
   'logs' { if (Test-Path $Log) { Get-Content $Log -Tail 60 } }
   'dashboard' { Open-Dashboard }
+  'test-alert' { Send-TestAlert }
   'uninstall' { Remove-Bmo }
   'watch' {
     Wait-Process -Id $WatchPid -ErrorAction SilentlyContinue

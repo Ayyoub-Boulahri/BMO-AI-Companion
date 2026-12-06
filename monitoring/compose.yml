@@ -1,7 +1,9 @@
 # BMO's optional monitoring stack, used by docker/docker-compose.yml (include) with the
 # "monitoring" profile: docker/bmo.sh start --monitoring, or docker/bmo.sh dashboard.
 #   BMO and the host -> OpenTelemetry Collector -> Prometheus (metrics) + Loki (logs) -> Grafana
-# Everything is bound to 127.0.0.1: Grafana on http://localhost:3030, Prometheus on :9095.
+#   Prometheus alerts -> Alertmanager -> read by BMO, which says them out loud
+# Everything is bound to 127.0.0.1: Grafana on http://localhost:3030, Prometheus on :9095,
+# Alertmanager on :9093.
 
 services:
   otel-collector:
@@ -38,6 +40,20 @@ services:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
+    depends_on: [alertmanager]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: bmo-alertmanager
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093" # BMO reads the alerts here; also the silences page
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager # silences survive restarts
 
   loki:
     image: grafana/loki:3.7.10
@@ -70,6 +86,7 @@ services:
     depends_on: [prometheus, loki]
 
 volumes:
+  alertmanager-data:
   prometheus-data:
   loki-data:
   grafana-data:

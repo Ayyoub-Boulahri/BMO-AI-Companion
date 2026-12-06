@@ -11,6 +11,7 @@ const music = require('./src/modules/music');
 const pc = require('./src/modules/pc');
 const web = require('./src/modules/web');
 const telemetry = require('./src/telemetry');
+const alerts = require('./src/modules/alerts');
 
 // Music reaches the renderer as bmo-media://local/<n> or bmo-media://deezer/<id>.
 // CORS headers let the renderer's WebAudio analyser read the samples (visualizer).
@@ -235,6 +236,7 @@ app.on('second-instance', showWindow);
 app.whenReady().then(() => {
   if (!primary) return;
   telemetry.init(); // only with OTEL_EXPORTER_OTLP_ENDPOINT (docker/bmo.sh start --monitoring)
+  telemetry.observeComputer(() => pc.status()); // battery + CPU temperature, for the alerts
   telemetry.log.info('app', 'started', { version: app.getVersion() });
   settings.init(app.getPath('userData'));
   protocol.handle('bmo-media', serveMedia);
@@ -246,12 +248,18 @@ app.whenReady().then(() => {
   stt.start(); // load the speech model in the background
   createWindow();
   createTray();
+  // Monitoring alerts (only with BMO_ALERTMANAGER_URL): critical ones bring BMO out of the tray.
+  win.webContents.once('did-finish-load', () => alerts.start((update) => {
+    if (update.firing.some((a) => a.severity === 'critical')) showWindow();
+    if (win && !win.isDestroyed()) win.webContents.send('alerts:update', update);
+  }));
   app.on('activate', showWindow);
 });
 
 app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', (event) => {
   stt.stop();
+  alerts.stop();
   // With monitoring on, send the last metrics and logs before exiting.
   const flushing = telemetry.shutdown();
   if (flushing) {

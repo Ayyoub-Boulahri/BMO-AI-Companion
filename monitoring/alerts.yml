@@ -1,45 +1,81 @@
-# Prometheus alert rules. Firing alerts show on the BMO dashboard ("Alerts firing"), in
-# Grafana > Alerting > Alert rules, and on http://localhost:9095/alerts.
-# (No Alertmanager, so nothing is sent anywhere: this is a single-computer setup.)
+# Prometheus alert rules. BMO says firing alerts out loud (through Alertmanager, see
+# alertmanager.yml); they also show on the dashboard ("Alerts firing"), in Grafana > Alerting
+# and on http://localhost:9095/alerts.
+#
+# What BMO uses from each rule:
+#   annotations.summary   what is wrong (short, spoken: no symbols or jargon)
+#   annotations.fix       what to do about it
+#   annotations.resolved  what BMO says when it's fixed
+#   labels.severity       critical: BMO comes out of the tray and says it right away
+#                         warning: BMO waits until it's visible and not busy
+#   labels.affects_bmo    "yes" when BMO's brain itself is struggling: BMO says the text as
+#                         written instead of asking the (slow or failing) AI to word it
+# keep_firing_for stops BMO from talking again when a value hovers around the threshold.
 groups:
   - name: computer
     rules:
       - alert: DiskAlmostFull
         expr: system_filesystem_usage_bytes{state="free", mountpoint!~"/boot.*"} < 3e9
         for: 5m
+        keep_firing_for: 10m
         labels: { severity: critical }
         annotations:
-          summary: "Less than 3 GB free on {{ $labels.mountpoint }}"
-          description: "Docker images, models and logs live here. Try: docker builder prune, docker image prune."
+          summary: "The disk is almost full: only {{ $value | humanize }}B left."
+          fix: "Empty the trash and the Downloads folder. If you build Docker images, docker builder prune frees a lot too."
+          resolved: "The disk has enough free space again."
 
       - alert: MemoryAlmostFull
         expr: sum(system_memory_utilization_ratio{state="used"}) > 0.9
         for: 5m
+        keep_firing_for: 5m
+        labels: { severity: warning, affects_bmo: "yes" }
+        annotations:
+          summary: "The computer's memory is {{ $value | humanizePercentage }} full, so BMO's brain may get slow."
+          fix: "Close apps you are not using, especially browser tabs and games. A smaller AI model also helps."
+          resolved: "Memory is back to normal."
+
+      - alert: BatteryLow
+        expr: bmo_battery_level_percent < 15 and bmo_battery_plugged_in == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "The battery is low: {{ $value }} percent and not charging."
+          fix: "Plug in the charger soon, or save your work."
+          resolved: "The battery is fine now."
+
+      - alert: CpuTooHot
+        expr: bmo_cpu_temperature_celsius > 90
+        for: 2m
+        keep_firing_for: 5m
         labels: { severity: warning }
         annotations:
-          summary: "Memory is over 90% used"
-          description: "BMO's model may get slow or fail to load. A smaller model helps (install --model llama3.2:3b)."
+          summary: "The computer is very hot: {{ $value }} degrees."
+          fix: "Make sure the air vents are not blocked, and give it a break from heavy apps or games."
+          resolved: "The computer has cooled down."
 
   - name: bmo
     rules:
       - alert: BmoRepliesSlow
         expr: histogram_quantile(0.9, sum by (le) (rate(bmo_llm_time_to_first_token_seconds_bucket[10m]))) > 15
         for: 10m
-        labels: { severity: warning }
+        labels: { severity: warning, affects_bmo: "yes" }
         annotations:
-          summary: "BMO takes more than 15s to start answering"
-          description: "Check CPU and memory on the dashboard, or use a smaller model."
+          summary: "BMO takes more than 15 seconds to start answering."
+          fix: "Close heavy apps, or switch to a smaller AI model in BMO's settings."
+          resolved: "BMO answers quickly again."
 
       - alert: BmoRepliesFailing
         expr: sum(increase(bmo_llm_duration_seconds_count{outcome="error"}[10m])) >= 3
-        labels: { severity: critical }
+        labels: { severity: critical, affects_bmo: "yes" }
         annotations:
-          summary: "BMO's replies are failing"
-          description: "Ollama errors. See the BMO logs panel (level ERROR, module llm)."
+          summary: "BMO's brain keeps failing to answer."
+          fix: "Restart BMO. If it keeps happening, check that the Ollama container is running."
+          resolved: "BMO's brain works again."
 
       - alert: BmoVoiceFailing
         expr: sum by (kind) (increase(bmo_voice_duration_seconds_count{outcome="error"}[10m])) >= 3
         labels: { severity: warning }
         annotations:
-          summary: "BMO's {{ $labels.kind }} keeps failing"
-          description: "tts: no internet, or edge-tts needs an update (docker compose build --no-cache voice). stt: see the logs panel."
+          summary: "{{ if eq $labels.kind \"tts\" }}BMO's voice keeps failing.{{ else }}BMO's ears keep failing.{{ end }}"
+          fix: "{{ if eq $labels.kind \"tts\" }}Check the internet connection. If it is fine, the voice needs an update: rebuild the voice container.{{ else }}Check the microphone, then restart BMO.{{ end }}"
+          resolved: "{{ if eq $labels.kind \"tts\" }}BMO's voice works again.{{ else }}BMO's ears work again.{{ end }}"

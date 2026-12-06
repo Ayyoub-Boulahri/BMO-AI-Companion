@@ -9,6 +9,7 @@ import { Mood } from './mood.js';
 import { createEggs } from './eggs.js';
 import { bootSequence } from './boot.js';
 import { createSettingsPanel } from './settings-panel.js';
+import { createAlerts } from './alerts.js';
 import { buildMessages, StreamParser, checkAction, nameFrom } from '../llm/personality.js';
 
 const $ = (id) => document.getElementById(id);
@@ -281,10 +282,17 @@ function activity() {
   }
 }
 
+/**
+ * BMO is in the middle of something, so it shouldn't start talking by itself.
+ * Hidden in the tray counts as busy (no talking to an empty room), unless evenIfHidden.
+ */
+function isBusy({ evenIfHidden = false } = {}) {
+  return !booted || settingsPanel.isOpen || (!evenIfHidden && (inTray || document.hidden))
+    || Boolean(current) || hearing || voice.speaking || modules.busy() || chat.bubble.classList.contains('thinking');
+}
+
 function checkIdle(force = false) {
-  const busy = !booted || inTray || document.hidden || settingsPanel.isOpen // hidden in the tray: no talking to an empty room
-    || current || hearing || voice.speaking || modules.busy() || chat.bubble.classList.contains('thinking');
-  if (busy || dozing || (!force && Date.now() < nextIdleAt)) return;
+  if (isBusy() || dozing || (!force && Date.now() < nextIdleAt)) return;
   const h = new Date().getHours();
   if (idleStreak >= IDLE_MAX_STREAK || h >= 23 || h < 7) {
     dozing = true; // nobody's around (or it's late): BMO naps quietly until something happens
@@ -306,6 +314,11 @@ function checkIdle(force = false) {
 }
 setInterval(checkIdle, 20000);
 window.addEventListener('pointerdown', activity, true);
+
+// ---------- alerts: BMO tells the friend when something is wrong with the computer ----------
+
+const alerts = createAlerts({ bmoSays, ask, brainOk: () => brain.ok, isBusy, sfx });
+window.bmo.alerts.onUpdate((update) => alerts.add(update));
 
 // Poke BMO's screen
 $('screen').addEventListener('click', () => {

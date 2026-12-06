@@ -1211,21 +1211,142 @@
       }
     },
     {
-      "type": "row",
+      "type": "timeseries",
       "id": 22,
+      "title": "Battery",
+      "description": "Reported by BMO while it runs. The BatteryLow alert fires under 15% when not plugged in.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 51
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(bmo_battery_level_percent)",
+          "legendFormat": "charge",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(bmo_battery_plugged_in) * 100",
+          "legendFormat": "plugged in",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "max": 100,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 23,
+      "title": "CPU temperature",
+      "description": "Reported by BMO while it runs. The CpuTooHot alert fires above 90 degrees for 2 minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 51
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(bmo_cpu_temperature_celsius)",
+          "legendFormat": "CPU",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 24,
       "title": "Actions and logs",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 51
+        "y": 59
       },
       "panels": []
     },
     {
       "type": "barchart",
-      "id": 23,
+      "id": 25,
       "title": "PC actions",
       "datasource": {
         "type": "prometheus",
@@ -1235,7 +1356,7 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 52
+        "y": 60
       },
       "description": "What BMO did on the computer in the selected time range.",
       "targets": [
@@ -1315,7 +1436,7 @@
     },
     {
       "type": "logs",
-      "id": 24,
+      "id": 26,
       "title": "BMO logs",
       "datasource": {
         "type": "loki",
@@ -1325,7 +1446,7 @@
         "h": 9,
         "w": 16,
         "x": 8,
-        "y": 52
+        "y": 60
       },
       "targets": [
         {
