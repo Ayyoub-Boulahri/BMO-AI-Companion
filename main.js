@@ -10,6 +10,7 @@ const weather = require('./src/modules/weather');
 const music = require('./src/modules/music');
 const pc = require('./src/modules/pc');
 const web = require('./src/modules/web');
+const telemetry = require('./src/telemetry');
 
 // Music reaches the renderer as bmo-media://local/<n> or bmo-media://deezer/<id>.
 // CORS headers let the renderer's WebAudio analyser read the samples (visualizer).
@@ -136,7 +137,7 @@ ipcMain.on('llm:abort', (_e, id) => running.get(id)?.abort());
 // tts:status      -> { ok, voice?, error? }
 // tts:speak text  -> MP3 bytes
 ipcMain.handle('tts:status', () => tts.status());
-ipcMain.handle('tts:speak', (_e, text) => tts.speak(String(text).slice(0, 1000)));
+ipcMain.handle('tts:speak', (_e, text) => telemetry.timeVoice('tts', () => tts.speak(String(text).slice(0, 1000))));
 
 // ---------- STT IPC ----------
 // stt:status          -> { ok, ready, model?, error? }
@@ -144,7 +145,7 @@ ipcMain.handle('tts:speak', (_e, text) => tts.speak(String(text).slice(0, 1000))
 ipcMain.handle('stt:status', () => stt.status());
 ipcMain.handle('stt:transcribe', (_e, pcm) => {
   if (!(pcm instanceof Uint8Array) || pcm.byteLength > 16000 * 4 * 60) throw new Error('bad audio');
-  return stt.transcribe(pcm);
+  return telemetry.timeVoice('stt', () => stt.transcribe(pcm));
 });
 
 // ---------- modules IPC ----------
@@ -161,40 +162,49 @@ ipcMain.handle('music:status', () => music.status());
 // Fixed actions only (see src/modules/pc.js); each resolves { ok, kind, label, ... } or { ok: false, error }.
 // pc:open what | pc:search query | pc:note text | pc:screenshot window? | pc:volume arg | pc:lock | pc:files folder
 const str = (v, max = 200) => String(v ?? '').slice(0, max);
-const safe = (fn) => async (...args) => {
-  try { return await fn(...args); } catch (err) { console.warn('[BMO] pc action failed:', err.message); return { ok: false, error: err.message }; }
+// safe(name, fn): never throws, and counts each run for the monitoring (name only, no arguments).
+const safe = (name, fn) => async (...args) => {
+  try {
+    const result = await fn(...args);
+    telemetry.action(name, result?.ok === false ? 'error' : 'ok');
+    return result;
+  } catch (err) {
+    telemetry.action(name, 'error');
+    telemetry.log.warn('pc', 'action failed', { action: name, error: err.message });
+    return { ok: false, error: err.message };
+  }
 };
-ipcMain.handle('pc:open', safe((_e, what) => pc.open(str(what))));
-ipcMain.handle('pc:search', safe((_e, q) => pc.search(str(q))));
-ipcMain.handle('pc:note', safe((_e, text) => pc.note(str(text, 500))));
-ipcMain.handle('pc:screenshot', safe((_e, target) => pc.screenshot(win?.getBounds(), str(target, 80))));
-ipcMain.handle('pc:volume', safe((_e, arg) => pc.volume(str(arg, 30))));
-ipcMain.handle('pc:lock', safe(() => pc.lock()));
-ipcMain.handle('pc:files', safe((_e, folder) => pc.files(str(folder, 60))));
+ipcMain.handle('pc:open', safe('open', (_e, what) => pc.open(str(what))));
+ipcMain.handle('pc:search', safe('search', (_e, q) => pc.search(str(q))));
+ipcMain.handle('pc:note', safe('note', (_e, text) => pc.note(str(text, 500))));
+ipcMain.handle('pc:screenshot', safe('screenshot', (_e, target) => pc.screenshot(win?.getBounds(), str(target, 80))));
+ipcMain.handle('pc:volume', safe('volume', (_e, arg) => pc.volume(str(arg, 30))));
+ipcMain.handle('pc:lock', safe('lock', () => pc.lock()));
+ipcMain.handle('pc:files', safe('files', (_e, folder) => pc.files(str(folder, 60))));
 // pc:notes | pc:status | pc:clipboardRead | pc:clipboardWrite text
 // pc:close name really  (really=false only counts the windows, for BMO's "close it?" question)
-ipcMain.handle('pc:notes', safe(() => pc.readNotes()));
-ipcMain.handle('pc:status', safe(() => pc.status()));
-ipcMain.handle('pc:clipboardRead', safe(() => pc.clipboardRead()));
-ipcMain.handle('pc:clipboardWrite', safe((_e, text) => pc.clipboardWrite(str(text, 5000))));
+ipcMain.handle('pc:notes', safe('notes', () => pc.readNotes()));
+ipcMain.handle('pc:status', safe('status', () => pc.status()));
+ipcMain.handle('pc:clipboardRead', safe('clipboardRead', () => pc.clipboardRead()));
+ipcMain.handle('pc:clipboardWrite', safe('clipboardWrite', (_e, text) => pc.clipboardWrite(str(text, 5000))));
 const ownXid = () => { try { return win ? win.getNativeWindowHandle().readUInt32LE(0) : 0; } catch { return 0; } };
-ipcMain.handle('pc:close', safe((_e, name, really) => pc.closeApp(str(name, 60), { really: really === true, ownXid: ownXid() })));
+ipcMain.handle('pc:close', safe('close', (_e, name, really) => pc.closeApp(str(name, 60), { really: really === true, ownXid: ownXid() })));
 // pc:create 'file'|'folder' where name text -> a new file/folder in desktop, documents, downloads or ~/BMO (never overwrites)
-ipcMain.handle('pc:create', safe((_e, type, where, name, text) => {
+ipcMain.handle('pc:create', safe('create', (_e, type, where, name, text) => {
   if (type === 'file') return pc.createFile(str(where, 60), str(name, 80), str(text, 5000));
   if (type === 'folder') return pc.createFolder(str(where, 60), str(name, 80));
   return { ok: false, error: 'unknown type' };
 }));
 // web:lookUp question home -> { ok, kind:'web', source, label, facts, url } (see src/modules/web.js)
 // web:open url -> opens a source page in the browser (http(s) only)
-ipcMain.handle('web:lookUp', safe((_e, question, home) => web.lookUp(str(question, 200), { home: str(home, 60) })));
-ipcMain.handle('web:open', safe((_e, url) => {
+ipcMain.handle('web:lookUp', safe('lookUp', (_e, question, home) => web.lookUp(str(question, 200), { home: str(home, 60) })));
+ipcMain.handle('web:open', safe('openLink', (_e, url) => {
   const u = new URL(str(url, 2000));
   if (!/^https?:$/.test(u.protocol)) return { ok: false, error: 'not a web link' };
   require('electron').shell.openExternal(u.href);
   return { ok: true };
 }));
-ipcMain.handle('pc:reveal', safe((_e, file) => {
+ipcMain.handle('pc:reveal', safe('reveal', (_e, file) => {
   // only files BMO made itself: notes, screenshots, and files/folders it created
   const f = path.resolve(str(file, 500));
   const created = pc.CREATE_IN.map((n) => pc.findFolder(n)?.[1]).filter(Boolean);
@@ -224,6 +234,8 @@ app.on('second-instance', showWindow);
 
 app.whenReady().then(() => {
   if (!primary) return;
+  telemetry.init(); // only with OTEL_EXPORTER_OTLP_ENDPOINT (docker/bmo.sh start --monitoring)
+  telemetry.log.info('app', 'started', { version: app.getVersion() });
   settings.init(app.getPath('userData'));
   protocol.handle('bmo-media', serveMedia);
   // The microphone is the only permission BMO needs (push-to-talk).
@@ -238,7 +250,15 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => stt.stop());
+app.on('will-quit', (event) => {
+  stt.stop();
+  // With monitoring on, send the last metrics and logs before exiting.
+  const flushing = telemetry.shutdown();
+  if (flushing) {
+    event.preventDefault();
+    flushing.finally(() => app.exit(0));
+  }
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
