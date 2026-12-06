@@ -1,15 +1,19 @@
 # BMO launcher (Windows).
-#   bmo.ps1 start       start the containers, then the BMO window
+#   bmo.ps1 start [-Monitoring]   start the containers, then the BMO window
+#                                 (-Monitoring: also Grafana/Prometheus/Loki; on by default
+#                                  when installed with -Monitoring)
 #   bmo.ps1 stop        close BMO and stop the containers (frees the model's memory)
 #   bmo.ps1 restart
 #   bmo.ps1 status
 #   bmo.ps1 logs
+#   bmo.ps1 dashboard   open Grafana (starts the monitoring containers if needed)
 #   bmo.ps1 uninstall [-Purge]   remove shortcuts and containers (-Purge: also the downloaded models)
 # Quitting BMO from its tray menu stops the containers too.
 param(
-  [ValidateSet('start', 'stop', 'restart', 'status', 'logs', 'uninstall', 'watch')]
+  [ValidateSet('start', 'stop', 'restart', 'status', 'logs', 'dashboard', 'uninstall', 'watch')]
   [string]$Action = 'start',
   [int]$WatchPid = 0,
+  [switch]$Monitoring,
   [switch]$Purge
 )
 $ErrorActionPreference = 'Continue'
@@ -21,7 +25,7 @@ $PidFile = Join-Path $DockerDir '.bmo.pid'
 $Log = Join-Path $DockerDir 'bmo.log'
 $Electron = Join-Path $Root 'node_modules\electron\dist\electron.exe'
 
-$Config = @{ BMO_VOICE = '1' }
+$Config = @{ BMO_VOICE = '1'; BMO_MONITORING = '0' }
 $EnvFile = Join-Path $DockerDir '.env'
 if (Test-Path $EnvFile) {
   foreach ($line in Get-Content $EnvFile) {
@@ -29,6 +33,11 @@ if (Test-Path $EnvFile) {
   }
 }
 $Voice = $Config.BMO_VOICE -eq '1'
+$WithMonitoring = $Monitoring -or $Config.BMO_MONITORING -eq '1'
+# Lets stop/down/ps include the monitoring containers too (start names its services).
+$env:COMPOSE_PROFILES = 'monitoring'
+$GrafanaUrl = 'http://localhost:3030'
+$MonitoringServices = @('otel-collector', 'prometheus', 'loki', 'grafana')
 
 # Messages go to the console, plus a pop-up for problems (shortcuts run without a console).
 function Say([string]$Msg, [switch]$Problem) {
@@ -56,6 +65,7 @@ function Set-AppEnv {
   $env:OLLAMA_HOST = 'http://127.0.0.1:11434'
   if ($Config.BMO_STT_MODEL) { $env:BMO_STT_MODEL = $Config.BMO_STT_MODEL }
   if ($Voice) { $env:BMO_VOICE_CONTAINER = 'bmo-voice' }
+  if ($WithMonitoring) { $env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318' }
 }
 
 function Start-Bmo {
@@ -70,7 +80,9 @@ function Start-Bmo {
   if ($LASTEXITCODE -ne 0) { Say 'Docker Desktop is not running. Start it and try again.' -Problem; exit 1 }
 
   Write-Host 'BMO: starting the containers...'
-  $services = @('ollama'); if ($Voice) { $services += 'voice' }
+  $services = @('ollama')
+  if ($Voice) { $services += 'voice' }
+  if ($WithMonitoring) { $services += $MonitoringServices }
   if (-not (Invoke-Compose (@('up', '-d') + $services))) { Say "Couldn't start the containers (see $Log)." -Problem; exit 1 }
 
   $healthy = $false
@@ -87,6 +99,17 @@ function Start-Bmo {
   Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @(
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", 'watch', '-WatchPid', $p.Id)
   Write-Host "BMO: running. Logs: $Log"
+  if ($WithMonitoring) { Write-Host "BMO: monitoring on $GrafanaUrl" }
+}
+
+function Open-Dashboard {
+  & docker info *> $null
+  if ($LASTEXITCODE -ne 0) { Say 'Docker Desktop is not running. Start it and try again.' -Problem; exit 1 }
+  if (-not (Invoke-Compose (@('up', '-d') + $MonitoringServices))) { Say "Couldn't start the monitoring containers (see $Log)." -Problem; exit 1 }
+  for ($i = 0; $i -lt 30; $i++) {
+    try { [void](Invoke-WebRequest "$GrafanaUrl/api/health" -UseBasicParsing -TimeoutSec 2); break } catch { Start-Sleep -Seconds 1 }
+  }
+  Start-Process $GrafanaUrl
 }
 
 function Stop-Services {
@@ -104,7 +127,7 @@ function Stop-Bmo {
 function Remove-Bmo {
   Stop-Bmo
   foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
-    Remove-Item (Join-Path $dir 'BMO.lnk'), (Join-Path $dir 'Stop BMO.lnk') -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $dir 'BMO.lnk'), (Join-Path $dir 'Stop BMO.lnk'), (Join-Path $dir 'BMO Dashboard.lnk') -ErrorAction SilentlyContinue
   }
   if ($Purge) {
     & docker compose -f $ComposeFile down --volumes --rmi local
@@ -125,6 +148,7 @@ switch ($Action) {
     & docker compose -f $ComposeFile ps --all
   }
   'logs' { if (Test-Path $Log) { Get-Content $Log -Tail 60 } }
+  'dashboard' { Open-Dashboard }
   'uninstall' { Remove-Bmo }
   'watch' {
     Wait-Process -Id $WatchPid -ErrorAction SilentlyContinue

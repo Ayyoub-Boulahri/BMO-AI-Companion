@@ -17,6 +17,8 @@ docker\install.cmd                # Windows (once): or double-click it
 
 The install creates **BMO** and **Stop BMO** shortcuts on your desktop and in the app menu (Start menu on Windows). From a terminal, use `docker/bmo.sh start|stop|status|logs` (on Windows, `docker\bmo.ps1`). Quitting BMO from the tray also stops the containers. `docker/bmo.sh uninstall` removes the shortcuts and containers (add `--purge` to also delete the downloaded models).
 
+**Monitoring (optional).** Install with `--monitoring` (`-Monitoring` on Windows), or start once with `docker/bmo.sh start --monitoring`. This adds Grafana, Prometheus, Loki and an OpenTelemetry Collector (~1.5 GB of disk, ~400 MB of RAM). The **BMO** dashboard at http://localhost:3030 shows how fast BMO answers (time to first word, tokens per second, model loading), voice timings and failures, the PC actions it ran, its logs, and the computer's disk, memory and CPU, including each container's share. Alerts fire when the disk has less than 3 GB free, memory is over 90%, or replies or voice keep failing. Open it with `docker/bmo.sh dashboard` or right-click BMO > Open dashboard. BMO only sends timings, counts and errors, never what you say. Without monitoring, nothing is collected.
+
 ### Manually
 
 ```bash
