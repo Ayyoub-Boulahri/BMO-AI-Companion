@@ -9,7 +9,7 @@ import { Mood } from './mood.js';
 import { createEggs } from './eggs.js';
 import { bootSequence } from './boot.js';
 import { createSettingsPanel } from './settings-panel.js';
-import { buildMessages, StreamParser, checkAction, nameFrom } from '../llm/personality.js';
+import { buildMessages, StreamParser, checkAction, nameFrom, isVagueLookup, claimsDone } from '../llm/personality.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -92,6 +92,17 @@ async function refreshBrain() {
 
 // ---------- talking to the LLM ----------
 
+/** What a file action does, in words for the model's one-sentence confirmation. */
+function fileJobText({ name, arg }) {
+  const [a = '', b = '', c = ''] = arg.split('|');
+  const place = /^that folder$/i.test(a) ? ' inside that folder' : a && !/^desktop$/i.test(a) ? ` in ${a}` : ' on the desktop';
+  const text = /^that$/i.test(c) ? " with BMO's last answer inside" : c ? ' with the friend\'s words inside' : '';
+  if (name === 'create_folder') return `make a folder called "${b}"${place}`;
+  if (name === 'create_file') return `make a file called "${b}"${place}${text}`;
+  const file = /^(that file|this file|the file|it)$/i.test(a) ? 'that file' : `"${a}"`;
+  return `write ${/^that$/i.test(b) ? "BMO's last answer" : 'their words'} in ${file}`;
+}
+
 /**
  * Get a reply from the LLM (streamed to the face, bubble and voice), then run its action.
  * @param {{ note?: string }} opts note: hidden instruction for this reply (module results, idle nudges)
@@ -106,7 +117,16 @@ async function ask({ note } = {}) {
   const last = chat.history.at(-1);
   const userText = !note && last?.role === 'user' ? last.text : ''; // what this reply answers
   const state = () => ({ musicPlaying: modules.player.playing, timerActive: modules.timer.active });
-  const early = userText ? checkAction(null, userText, state()) : null;
+  let early = userText ? checkAction(null, userText, state()) : null;
+  // "search on the internet about it": "it" is the friend's previous question.
+  let lookText = userText;
+  if (userText && /\b(search|look|google|find|check)\b/i.test(userText) && isVagueLookup(userText)) {
+    const prev = chat.history.slice(0, -1).findLast((m) => m.role === 'user')?.text;
+    if (prev) {
+      early = { name: 'look_up', arg: prev };
+      lookText = prev;
+    }
+  }
   // Closing an app / copying: no LLM needed, BMO asks or confirms with a scripted line.
   if (early && modules.isDirect(early.name)) {
     chat.hideBubble();
@@ -128,7 +148,7 @@ async function ask({ note } = {}) {
   // looks first and answers once with the facts (instead of "let me look" + a second reply).
   let looked = null;
   if (early && modules.canLookUp(early.name)) {
-    looked = await modules.lookUp(early, userText);
+    looked = await modules.lookUp(early, lookText);
     if (t !== turn) return; // something newer happened meanwhile
     if (looked.line) return bmoSays(looked.line);
   }
@@ -145,11 +165,17 @@ async function ask({ note } = {}) {
   };
   // A clear music request is known from the friend's words alone: BMO answers in one
   // short sentence and the music starts right after (no made-up lyrics first).
-  const quick = early?.name === 'play_music';
-  const hint = quick
+  // Same for a clear file request: the friend's words already say what to make or write,
+  // so BMO confirms in one sentence (the 8B model got the file name and folder wrong when it explained).
+  const fileJob = /^(create_file|create_folder|write_file)$/.test(early?.name || '') ? fileJobText(early) : '';
+  const quick = early?.name === 'play_music' || !!fileJob;
+  const hint = early?.name === 'play_music'
     ? `Your friend asked BMO to play music (${early.arg === 'any' ? 'any song' : `"${early.arg}"`}) and it will start `
       + 'right after your reply. Reply with ONE short excited sentence (at most 12 words) saying BMO will play it. '
       + 'Do not describe the song, do not sing, no lyrics, no stage directions.'
+    : fileJob ? `Your friend asked BMO to ${fileJob}. BMO does it by itself right after your reply. `
+      + 'Reply with ONE short happy sentence (at most 15 words) saying BMO is doing it. Use the name exactly as given. '
+      + 'Do not repeat the text, do not name another folder, no steps, no action tag.'
     : looked ? `${looked.note} Do not add an action tag.` : note;
   let cut = false; // quick reply reached its first sentence: the rest is dropped
   const context = [...modules.context(), ...eggs.context(), mood.context()].filter(Boolean);
@@ -197,6 +223,10 @@ async function ask({ note } = {}) {
     if (action) modules.run(action, t, finished); // weather/timers act now, music waits for `finished`
     await finished;
     if (current !== req) return; // interrupted while typing or speaking
+    // "BMO wrote it in the file!" with no action behind it: BMO owns up instead of leaving a lie.
+    if (!action && !looked && claimsDone(final.text, userText)) {
+      return bmoSays({ emotion: 'sad', text: 'Oops, BMO has to be honest: nothing happened on the computer. BMO cannot do that yet, or did not understand. Can you say it another way?' });
+    }
     scheduleDecay();
   } catch (err) {
     if (current !== req) return; // aborted by a newer message
@@ -239,7 +269,7 @@ const chat = new Chat({
   },
 });
 
-const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn, history: () => chat.history });
+const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn, history: () => chat.history, userName: () => settings.name });
 const eggs = createEggs({ face, sfx, bmoSays, ask, body: $('bmo'), screen: $('screen') });
 
 // ---------- idle: BMO talks first sometimes ----------

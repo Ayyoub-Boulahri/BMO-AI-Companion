@@ -77,6 +77,11 @@ contextBridge.exposeInMainWorld('bmo', {
     /** really=false: just count the app's windows (for the confirmation); true: close them */
     close: (name, really) => ipcRenderer.invoke('pc:close', name, really),
     create: (type, where, name, text) => ipcRenderer.invoke('pc:create', type, where, name, text),
+    find: (query) => ipcRenderer.invoke('pc:find', query),
+    /** name: a file name ("ayyoub.txt") or a full path BMO got from find/create */
+    read: (name) => ipcRenderer.invoke('pc:read', name),
+    write: (name, text) => ipcRenderer.invoke('pc:write', name, text),
+    openFile: (name) => ipcRenderer.invoke('pc:openFile', name),
   },
 
   web: {

@@ -50,7 +50,7 @@ function createWindow() {
   // The page's document.hidden doesn't change when the window hides: tell it ourselves.
   win.on('show', () => { updateTray(); win.webContents.send('app:command', 'shown'); });
   win.on('hide', () => { updateTray(); win.webContents.send('app:command', 'hidden'); });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; web.close(); }); // the hidden search window must not keep BMO running
   return win;
 }
 
@@ -164,13 +164,13 @@ const str = (v, max = 200) => String(v ?? '').slice(0, max);
 const safe = (fn) => async (...args) => {
   try { return await fn(...args); } catch (err) { console.warn('[BMO] pc action failed:', err.message); return { ok: false, error: err.message }; }
 };
-ipcMain.handle('pc:open', safe((_e, what) => pc.open(str(what))));
+ipcMain.handle('pc:open', safe((_e, what) => pc.open(str(what, 500))));
 ipcMain.handle('pc:search', safe((_e, q) => pc.search(str(q))));
 ipcMain.handle('pc:note', safe((_e, text) => pc.note(str(text, 500))));
 ipcMain.handle('pc:screenshot', safe((_e, target) => pc.screenshot(win?.getBounds(), str(target, 80))));
 ipcMain.handle('pc:volume', safe((_e, arg) => pc.volume(str(arg, 30))));
 ipcMain.handle('pc:lock', safe(() => pc.lock()));
-ipcMain.handle('pc:files', safe((_e, folder) => pc.files(str(folder, 60))));
+ipcMain.handle('pc:files', safe((_e, folder) => pc.files(str(folder, 500))));
 // pc:notes | pc:status | pc:clipboardRead | pc:clipboardWrite text
 // pc:close name really  (really=false only counts the windows, for BMO's "close it?" question)
 ipcMain.handle('pc:notes', safe(() => pc.readNotes()));
@@ -181,10 +181,15 @@ const ownXid = () => { try { return win ? win.getNativeWindowHandle().readUInt32
 ipcMain.handle('pc:close', safe((_e, name, really) => pc.closeApp(str(name, 60), { really: really === true, ownXid: ownXid() })));
 // pc:create 'file'|'folder' where name text -> a new file/folder in desktop, documents, downloads or ~/BMO (never overwrites)
 ipcMain.handle('pc:create', safe((_e, type, where, name, text) => {
-  if (type === 'file') return pc.createFile(str(where, 60), str(name, 80), str(text, 5000));
-  if (type === 'folder') return pc.createFolder(str(where, 60), str(name, 80));
+  if (type === 'file') return pc.createFile(str(where, 500), str(name, 80), str(text, 5000));
+  if (type === 'folder') return pc.createFolder(str(where, 500), str(name, 80));
   return { ok: false, error: 'unknown type' };
 }));
+// pc:find query | pc:read name | pc:write name text (adds at the end) | pc:openFile name   (see src/modules/pc.js)
+ipcMain.handle('pc:find', safe((_e, query) => pc.find(str(query, 80))));
+ipcMain.handle('pc:read', safe((_e, name) => pc.readText(str(name, 500))));
+ipcMain.handle('pc:write', safe((_e, name, text) => pc.writeFile(str(name, 500), str(text, 5000))));
+ipcMain.handle('pc:openFile', safe((_e, name) => pc.openFile(str(name, 500))));
 // web:lookUp question home -> { ok, kind:'web', source, label, facts, url } (see src/modules/web.js)
 // web:open url -> opens a source page in the browser (http(s) only)
 ipcMain.handle('web:lookUp', safe((_e, question, home) => web.lookUp(str(question, 200), { home: str(home, 60) })));
@@ -195,13 +200,9 @@ ipcMain.handle('web:open', safe((_e, url) => {
   return { ok: true };
 }));
 ipcMain.handle('pc:reveal', safe((_e, file) => {
-  // only files BMO made itself: notes, screenshots, and files/folders it created
+  // shows a file BMO made, found or used in the file manager: only inside the home folder, never hidden folders
   const f = path.resolve(str(file, 500));
-  const created = pc.CREATE_IN.map((n) => pc.findFolder(n)?.[1]).filter(Boolean);
-  const allowed = f.startsWith(pc.BMO_DIR)
-    || f.includes(`${path.sep}BMO Screenshots${path.sep}`)
-    || created.some((dir) => f.startsWith(dir + path.sep));
-  if (!allowed) return { ok: false, error: 'not allowed' };
+  if (!pc.inHome(f)) return { ok: false, error: 'not allowed' };
   require('electron').shell.showItemInFolder(f);
   return { ok: true };
 }));
@@ -234,6 +235,7 @@ app.whenReady().then(() => {
   stt.start(); // load the speech model in the background
   createWindow();
   createTray();
+  setTimeout(web.warmUp, 8000); // open DuckDuckGo in the hidden search window, so the first search is quicker
   app.on('activate', showWindow);
 });
 

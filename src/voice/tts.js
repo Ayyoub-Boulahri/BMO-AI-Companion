@@ -45,10 +45,13 @@ function speak(text) {
   const out = path.join(os.tmpdir(), `bmo-tts-${process.pid}-${counter++}.mp3`);
   const voice = settings.get().voice;
   const args = [`--voice=${voice}`, `--rate=${settings.rateString()}`, `--pitch=${PITCH}`, `--text=${text}`, `--write-media=${out}`];
+  // edge-tts takes about as long as the speech: give long clips more time (~30 ms per character)
+  const timeout = Math.min(90000, 15000 + text.length * 30);
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: 15000 }, (err, _stdout, stderr) => {
+    execFile(bin, args, { timeout }, (err, _stdout, stderr) => {
       if (err) {
         fs.rm(out, { force: true }, () => {});
+        if (err.killed) return reject(new Error(`edge-tts timed out after ${Math.round(timeout / 1000)} s (${text.length} characters)`));
         return reject(new Error(`edge-tts failed: ${(stderr || err.message).trim().split('\n').pop()}`));
       }
       fs.readFile(out, (readErr, data) => {
