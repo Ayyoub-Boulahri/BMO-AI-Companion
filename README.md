@@ -6,6 +6,19 @@ A little desktop friend inspired by BMO. It has an animated face and talks throu
 
 ## Run
 
+### With Docker (easiest)
+
+Needs [Docker](https://docs.docker.com/get-docker/) and [Node.js](https://nodejs.org) 20+. Ollama, the AI model and the voice tools run in containers. The BMO window runs on your computer, so it can still open apps, change the volume and so on.
+
+```bash
+docker/install.sh                 # Linux (once): add --model llama3.2:3b for a smaller model, --no-voice to skip voice
+docker\install.cmd                # Windows (once): or double-click it
+```
+
+The install creates **BMO** and **Stop BMO** shortcuts on your desktop and in the app menu (Start menu on Windows). From a terminal, use `docker/bmo.sh start|stop|status|logs` (on Windows, `docker\bmo.ps1`). Quitting BMO from the tray also stops the containers. `docker/bmo.sh uninstall` removes the shortcuts and containers (add `--purge` to also delete the downloaded models).
+
+### Manually
+
 ```bash
 ollama pull llama3.1:8b   # needs Ollama installed
 pip install edge-tts faster-whisper   # voice + push-to-talk (optional)
