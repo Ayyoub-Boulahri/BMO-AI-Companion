@@ -92,6 +92,11 @@ contextBridge.exposeInMainWorld('bmo', {
     set: (patch) => ipcRenderer.invoke('settings:set', patch),
   },
 
+  alerts: {
+    /** Alerts from the monitoring stack: fn({ firing: [alert], resolved: [alert] }), see src/modules/alerts.js. */
+    onUpdate: (fn) => ipcRenderer.on('alerts:update', (_e, update) => fn(update)),
+  },
+
   app: {
     /** Bring the window back (e.g. an alarm rings while BMO hides in the tray). */
     show: () => ipcRenderer.send('app:show'),
