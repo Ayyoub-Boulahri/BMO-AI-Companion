@@ -71,6 +71,17 @@ fi
 step "Installing the app's packages (npm)"
 (cd "$ROOT" && npm ci --no-audit --no-fund)
 
+# Ubuntu 23.10+ restricts what Chromium's sandbox falls back on, so Electron only starts when
+# its sandbox helper is owned by root with the setuid bit. npm resets it on every install.
+sandbox="$ROOT/node_modules/electron/dist/chrome-sandbox"
+if [ -f "$sandbox" ] && [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] \
+  && [ "$(stat -c '%u %a' "$sandbox")" != "0 4755" ]; then
+  step "Setting up Electron's sandbox (needs your password once)"
+  echo "This system only lets Electron start when chrome-sandbox is owned by root (setuid)."
+  sudo chown root:root "$sandbox" && sudo chmod 4755 "$sandbox" \
+    || die "Couldn't set it up. Run: sudo chown root:root '$sandbox' && sudo chmod 4755 '$sandbox'"
+fi
+
 cat >"$DOCKER_DIR/.env" <<EOF
 # Written by install.sh, read by docker-compose and bmo.sh.
 BMO_VOICE=$VOICE

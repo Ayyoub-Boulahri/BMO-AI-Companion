@@ -63,8 +63,18 @@ app_env() {
   fi
 }
 
+# Ubuntu 23.10+: Electron aborts at start unless chrome-sandbox is root-owned and setuid
+# (install.sh sets it up; npm install resets it).
+sandbox_ok() {
+  local sb="$ROOT/node_modules/electron/dist/chrome-sandbox"
+  [ -f "$sb" ] || return 0
+  [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || return 0
+  [ "$(stat -c '%u %a' "$sb")" = "0 4755" ]
+}
+
 start() {
   [ -x "$ELECTRON" ] || { say "BMO isn't installed yet. Run docker/install.sh first."; exit 1; }
+  sandbox_ok || { say "BMO can't start until Electron's sandbox is set up: run docker/install.sh again."; exit 1; }
   if running; then
     # Already running (maybe hidden in the tray): a second launch just shows the window.
     app_env; cd "$ROOT" && "$ELECTRON" . >/dev/null 2>&1
