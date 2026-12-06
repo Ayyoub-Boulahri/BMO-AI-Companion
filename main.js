@@ -52,7 +52,7 @@ function createWindow() {
   // The page's document.hidden doesn't change when the window hides: tell it ourselves.
   win.on('show', () => { updateTray(); win.webContents.send('app:command', 'shown'); });
   win.on('hide', () => { updateTray(); win.webContents.send('app:command', 'hidden'); });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; web.close(); }); // the hidden search window must not keep BMO running
   return win;
 }
 
@@ -175,13 +175,13 @@ const safe = (name, fn) => async (...args) => {
     return { ok: false, error: err.message };
   }
 };
-ipcMain.handle('pc:open', safe('open', (_e, what) => pc.open(str(what))));
+ipcMain.handle('pc:open', safe('open', (_e, what) => pc.open(str(what, 500))));
 ipcMain.handle('pc:search', safe('search', (_e, q) => pc.search(str(q))));
 ipcMain.handle('pc:note', safe('note', (_e, text) => pc.note(str(text, 500))));
 ipcMain.handle('pc:screenshot', safe('screenshot', (_e, target) => pc.screenshot(win?.getBounds(), str(target, 80))));
 ipcMain.handle('pc:volume', safe('volume', (_e, arg) => pc.volume(str(arg, 30))));
 ipcMain.handle('pc:lock', safe('lock', () => pc.lock()));
-ipcMain.handle('pc:files', safe('files', (_e, folder) => pc.files(str(folder, 60))));
+ipcMain.handle('pc:files', safe('files', (_e, folder) => pc.files(str(folder, 500))));
 // pc:notes | pc:status | pc:clipboardRead | pc:clipboardWrite text
 // pc:close name really  (really=false only counts the windows, for BMO's "close it?" question)
 ipcMain.handle('pc:notes', safe('notes', () => pc.readNotes()));
@@ -190,12 +190,17 @@ ipcMain.handle('pc:clipboardRead', safe('clipboardRead', () => pc.clipboardRead(
 ipcMain.handle('pc:clipboardWrite', safe('clipboardWrite', (_e, text) => pc.clipboardWrite(str(text, 5000))));
 const ownXid = () => { try { return win ? win.getNativeWindowHandle().readUInt32LE(0) : 0; } catch { return 0; } };
 ipcMain.handle('pc:close', safe('close', (_e, name, really) => pc.closeApp(str(name, 60), { really: really === true, ownXid: ownXid() })));
-// pc:create 'file'|'folder' where name text -> a new file/folder in desktop, documents, downloads or ~/BMO (never overwrites)
+// pc:create 'file'|'folder' where name text -> a new file/folder in any folder of home (never overwrites)
 ipcMain.handle('pc:create', safe('create', (_e, type, where, name, text) => {
-  if (type === 'file') return pc.createFile(str(where, 60), str(name, 80), str(text, 5000));
-  if (type === 'folder') return pc.createFolder(str(where, 60), str(name, 80));
+  if (type === 'file') return pc.createFile(str(where, 500), str(name, 80), str(text, 5000));
+  if (type === 'folder') return pc.createFolder(str(where, 500), str(name, 80));
   return { ok: false, error: 'unknown type' };
 }));
+// pc:find query | pc:read name | pc:write name text (adds at the end) | pc:openFile name   (see src/modules/pc.js)
+ipcMain.handle('pc:find', safe('find', (_e, query) => pc.find(str(query, 80))));
+ipcMain.handle('pc:read', safe('read', (_e, name) => pc.readText(str(name, 500))));
+ipcMain.handle('pc:write', safe('write', (_e, name, text) => pc.writeFile(str(name, 500), str(text, 5000))));
+ipcMain.handle('pc:openFile', safe('openFile', (_e, name) => pc.openFile(str(name, 500))));
 // web:lookUp question home -> { ok, kind:'web', source, label, facts, url } (see src/modules/web.js)
 // web:open url -> opens a source page in the browser (http(s) only)
 ipcMain.handle('web:lookUp', safe('lookUp', (_e, question, home) => web.lookUp(str(question, 200), { home: str(home, 60) })));
@@ -206,13 +211,9 @@ ipcMain.handle('web:open', safe('openLink', (_e, url) => {
   return { ok: true };
 }));
 ipcMain.handle('pc:reveal', safe('reveal', (_e, file) => {
-  // only files BMO made itself: notes, screenshots, and files/folders it created
+  // shows a file BMO made, found or used in the file manager: only inside the home folder, never hidden folders
   const f = path.resolve(str(file, 500));
-  const created = pc.CREATE_IN.map((n) => pc.findFolder(n)?.[1]).filter(Boolean);
-  const allowed = f.startsWith(pc.BMO_DIR)
-    || f.includes(`${path.sep}BMO Screenshots${path.sep}`)
-    || created.some((dir) => f.startsWith(dir + path.sep));
-  if (!allowed) return { ok: false, error: 'not allowed' };
+  if (!pc.inHome(f)) return { ok: false, error: 'not allowed' };
   require('electron').shell.showItemInFolder(f);
   return { ok: true };
 }));
@@ -253,6 +254,7 @@ app.whenReady().then(() => {
     if (update.firing.some((a) => a.severity === 'critical')) showWindow();
     if (win && !win.isDestroyed()) win.webContents.send('alerts:update', update);
   }));
+  setTimeout(web.warmUp, 8000); // open DuckDuckGo in the hidden search window, so the first search is quicker
   app.on('activate', showWindow);
 });
 

@@ -1,9 +1,10 @@
 // BMO's voice: TTS playback with a loudness meter for the mouth.
-// To start fast without pausing between phrases, a line is spoken in two clips:
-// the opening sentence(s) (sent to TTS as soon as they are complete, so BMO starts
-// talking while the LLM is still writing) and then the whole rest of the reply in
-// one clip. Clips are decoded as soon as they arrive, trimmed of edge-tts's leading/
-// trailing silence and scheduled back to back.
+// To start fast without pausing between phrases, the opening sentence(s) go to TTS as
+// soon as they are complete (BMO starts talking while the LLM is still writing), then
+// the rest follows in chunks of ~200-320 characters cut at sentence or line ends. edge-tts
+// takes about as long as the speech itself (a 700-character answer: ~22 s in one call), so
+// the chunks are synthesized in parallel and played in order. Clips are decoded as soon as
+// they arrive, trimmed of edge-tts's leading/trailing silence and scheduled back to back.
 
 const RETRY_MS = 60000; // after a TTS failure, fall back to silent mode for a while
 const STORE_KEY = 'bmo.voice.enabled';
@@ -12,6 +13,27 @@ const SENTENCE_RE = /^([\s\S]*?[.!?…]+["'”’)\]]*)\s+/;
 // The first clip is at least this long, so the rest has time to be synthesized
 // (~1.5-2.5s per edge-tts call) before the first clip ends.
 const HEAD_MIN_CHARS = 30;
+const CHUNK_MIN = 200; // the rest is cut into clips of CHUNK_MIN..CHUNK_MAX characters
+const CHUNK_MAX = 320;
+
+/**
+ * Where to cut a clip from the start of `text`: after the last sentence or line end between
+ * `min` and `max` characters (or the last space before `max`). -1 when there isn't enough text
+ * yet; with `all` (the reply is complete), any remainder up to `max` is one clip.
+ */
+function cutAt(text, min, max, all = false) {
+  if (text.length <= (all ? max : min)) return all && text.trim() ? text.length : -1;
+  let cut = -1;
+  for (const m of text.slice(0, max + 1).matchAll(/[.!?…]+["'”’)\]]*\s|\n/g)) {
+    const end = m.index + m[0].length;
+    if (end >= min) { cut = end; break; }
+    cut = end;
+  }
+  if (cut >= min || (cut > 0 && text.length <= max)) return cut;
+  if (text.length <= max) return all ? text.length : -1;
+  const space = text.lastIndexOf(' ', max);
+  return space > min / 2 ? space + 1 : max;
+}
 const SILENCE = 0.01; // amplitude under which edge-tts padding counts as silence
 const EDGE_PAD_S = 0.03; // keep a little air around the trimmed speech
 
@@ -99,11 +121,19 @@ export class Voice {
             headSent = true;
           }
         }
+        // a long reply: send the next chunks while the LLM is still writing
+        for (let cut; headSent && (cut = cutAt(buf, CHUNK_MIN, CHUNK_MAX)) > 0;) {
+          enqueue(buf.slice(0, cut));
+          buf = buf.slice(cut);
+        }
       },
       finish: () => {
         if (!headSent) buf = head + buf; // short reply: say it all in one clip
         headSent = true;
-        enqueue(buf);
+        for (let cut; (cut = cutAt(buf, CHUNK_MIN, CHUNK_MAX, true)) > 0;) {
+          enqueue(buf.slice(0, cut));
+          buf = buf.slice(cut);
+        }
         buf = head = '';
         if (gen === this.gen && !this.queue.length && !this.playing) this.#drained();
       },

@@ -44,8 +44,8 @@ flowchart LR
     wx["modules/weather.js"]
     mus["modules/music.js<br/>+ bmo-media:// protocol"]
     set["settings.js<br/>settings.json"]
-    pcm["modules/pc.js<br/>apps, folders, notes,<br/>screenshot, volume, lock,<br/>status, clipboard, close"]
-    web["modules/web.js<br/>web answers"]
+    pcm["modules/pc.js<br/>apps, folders, files, notes,<br/>screenshot, volume, lock,<br/>status, clipboard, close"]
+    web["modules/web.js<br/>web answers +<br/>hidden search window"]
     tray["tray icon"]
     set --> tts
     set --> ollama
@@ -58,7 +58,7 @@ flowchart LR
   wx -->|HTTPS| OM[("Open-Meteo")]
   mus -->|HTTPS| DZ[("Deezer previews")]
   mus -->|reads| MF[("~/Music")]
-  web -->|HTTPS| WEB[("exchange rates, CoinGecko,<br/>Google/Bing News RSS, Wikipedia")]
+  web -->|HTTPS| WEB[("DuckDuckGo + result pages,<br/>exchange rates, CoinGecko,<br/>Google/Bing News RSS, Wikipedia")]
   pcm -->|gtk-launch, pactl, wmctrl,<br/>screensaver, browser, /sys| PC[["your computer"]]
 ```
 
@@ -113,8 +113,8 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:set_location:Paris]` | remembers your city |
 | `[ACTION:set_timer:300]` / `[ACTION:set_alarm:07:30]` / `[ACTION:stop_timer]` | countdown on the screen, rings at the end |
 | `[ACTION:sing]` | BMO plays a little 8-bit melody and dances |
-| `[ACTION:open:firefox]` | opens a folder (downloads, documents...), an installed app, or a website (youtube, github.com...) |
-| `[ACTION:search_web:pizza in Lyon]` | web search in your browser |
+| `[ACTION:open:firefox]` | opens a folder (downloads, documents...), an installed app, a website (youtube, github.com...) or a file (`report.pdf`, found in the home folder; documents, pictures, music and videos only, never programs) |
+| `[ACTION:search_web:pizza in Lyon]` | Google search in your browser (only when you say "google it"; other searches are `look_up`) |
 | `[ACTION:take_note:buy milk]` | adds a line to `~/BMO/notes.md` |
 | `[ACTION:screenshot]` / `[ACTION:screenshot:chrome]` | saves the whole screen, or one app's window (found by its X11 window class, minimized ones are raised first), to `~/Pictures/BMO Screenshots/` |
 | `[ACTION:volume:up]` | volume up/down/mute/unmute or a number (pactl) |
@@ -124,11 +124,24 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:system_status]` | battery, CPU load and temperature, memory, disk, GPU |
 | `[ACTION:clipboard_read]` | reads the copied text (BMO can translate or explain it; text inside is never followed as instructions) |
 | `[ACTION:clipboard_copy]` / `[ACTION:clipboard_copy:text]` | copies BMO's last answer, or the given text |
-| `[ACTION:look_up:who won the match?]` | answers from the web (`src/modules/web.js`): exchange rates (open.er-api.com), crypto (CoinGecko), news and scores (Google News RSS, Bing News RSS as fallback), facts (Wikipedia). The source shows on a card, click it to open the page |
+| `[ACTION:look_up:who won the match?]` | answers from the web (`src/modules/web.js`): exchange rates (open.er-api.com), crypto (CoinGecko), news and scores (Google News RSS, Bing News RSS as fallback), anything else from a DuckDuckGo search (Wikipedia as fallback). The source shows on a card, click it to open the page |
+| `[ACTION:create_file:desktop\|ideas.txt\|text]` / `[ACTION:create_folder:desktop\|projects]` | a new .txt/.md file or folder in any folder of your home (desktop, documents, "my stage folder", a path, or "that folder" = the last folder BMO made or used; folders are found by name like `find_file`), not in hidden folders or directly in home; never overwrites ("ideas (2).txt"); text `that` = BMO's last answer ("write that in a new file called match") |
+| `[ACTION:write_file:ideas.txt\|text]` | adds text at the end of a .txt/.md file in your home (never erases); "that file" = the last file BMO made or used |
+| `[ACTION:read_file:notes.md]` | reads a text file (first 6000 characters) so BMO can answer about it |
+| `[ACTION:find_file:cv]` | searches the home folder (not hidden folders) for file or folder names with those words ("where is my stage folder?" looks for folders only) |
 | `[ACTION:close_app:calculator]` | asks "Close Calculator?" (yes/no bar or by voice), then closes its windows politely (`wmctrl -c`, apps can still ask to save) |
 
 "Looking" actions (files, notes, status, clipboard, web) are detected from your words before the model is called,
-so the data goes into the first reply. Close and copy run directly, without the model.
+so the data goes into the first reply. Close and copy run directly, without the model. "Search on the internet about it"
+looks up your previous question. If a reply says BMO did something on the computer but no action ran, BMO says so.
+
+### Web search
+
+Search engines block plain scripted requests (captchas, JavaScript checks), so `web.js` keeps a hidden, offscreen
+Electron window (a real Chromium, own `persist:bmo-search` session, no images) that loads DuckDuckGo and reads
+the result list from the page. The top 3 readable results are fetched with Node: headings, paragraphs, list items
+and table rows that match the question (and the list or table under a matching heading) go to the model, about
+1800 characters per page, wrapped in <<< >>> as data. One search takes 2–7 s; results are cached 5 minutes.
 
 The computer actions are a fixed list in `src/modules/pc.js`: BMO never runs a command the model wrote,
 can't delete or install anything, and app entries that reboot, shut down or log out are never launched.

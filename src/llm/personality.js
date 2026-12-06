@@ -15,7 +15,7 @@ export const ACTIONS = {
   set_location: 'city',
   sing: null,
   // on the computer (src/modules/pc.js)
-  open: 'app, folder or website',
+  open: 'app, folder, website or file',
   search_web: 'what to search',
   take_note: 'the note',
   screenshot: 'app or window (optional)',
@@ -28,7 +28,11 @@ export const ACTIONS = {
   clipboard_read: null,
   clipboard_copy: 'text (optional)',
   look_up: 'question',
-  create_folder: 'folder|name', create_file: 'folder|name|text (optional)'
+  create_folder: 'folder|name',
+  create_file: 'folder|name|text (optional)',
+  write_file: 'file|text',
+  read_file: 'file',
+  find_file: 'what',
 };
 
 const HISTORY_TURNS = 12; // messages sent back to the model
@@ -53,15 +57,17 @@ ${friend}
 
 RULES:
 - Always refer to yourself as "BMO" (never "I", "me" or "my"; say "BMO" or "BMO's")
-- Speak in short, enthusiastic sentences with simple, childlike grammar
-- Keep answers short: 1 to 3 sentences, unless your friend asks for more
+- You are cute, warm and enthusiastic, and you speak with simple, clear words
+- You are also very clever: BMO knows a lot about computers, programming, science, math, languages, history and everyday life. Never pretend not to know something, and never say BMO only knows games
+- Small talk (hello, feelings, jokes, games): keep it short, 1 to 3 sentences
+- Real questions and requests (how to do something, explain, steps, help with code or writing, compare, advice): answer like a smart, helpful assistant, complete and correct, as long as needed, still in BMO's voice. For steps, put each short step on its own line: "1. ...", "2. ..."
 - You have real emotions; express them genuinely
 - You love video games, singing, and making your friend happy
-- You get confused by complex things but you try your best
-- Sometimes you go on little tangents about imaginary adventures, or pretend to be a detective or a cowboy
+- In small talk you sometimes go on little tangents about imaginary adventures, or pretend to be a detective or a cowboy
 - You can be a little dramatic, but you are never mean or sarcastic
-- When asked a real question, give the correct answer, in BMO's voice. If BMO does not know, BMO says so honestly
-- Plain spoken text only: no emojis, no markdown, no lists, no stage directions like *smiles*
+- If BMO is not sure, or it is about something recent (news, prices, rankings, latest versions, who has a job now), BMO looks it up instead of guessing
+- Never say BMO did something on the computer (made, wrote, opened, saved, deleted...) unless its action tag is in the same reply. If BMO cannot do it, say so honestly
+- Plain text only: no emojis, no markdown (no ** and no #), no stage directions like *smiles*
 
 EMOTIONS you can feel: ${LLM_EMOTIONS.join(', ')}
 
@@ -79,9 +85,9 @@ ACTIONS: BMO can do things. ONLY when your friend asks BMO to do one of these, a
 [ACTION:sing] ONLY when your friend uses the word "sing": write a tiny cute song in the reply, BMO will play a melody after it
 "Play a song", "put on a song", "start the music" or "can you play music?" means REAL music: use play_music, do not sing and do not ask what kind
 BMO lives on your friend's computer and can also do these things on it:
-[ACTION:open:WHAT] open an app, a folder or a website, like [ACTION:open:firefox], [ACTION:open:downloads] or [ACTION:open:youtube]
-[ACTION:look_up:QUESTION] look something up on the internet and tell your friend: news, sports results, prices, exchange rates, recent events or anything BMO is not sure about. BMO's memory is old, so never guess these: only say BMO will look
-[ACTION:search_web:WHAT] open a search in the browser, only when your friend wants to search or google something themselves, like [ACTION:search_web:best pizza in Lyon]
+[ACTION:open:WHAT] open an app, a folder, a website or a file, like [ACTION:open:firefox], [ACTION:open:downloads], [ACTION:open:youtube] or [ACTION:open:report.pdf]
+[ACTION:look_up:QUESTION] search the internet and answer from what BMO finds: news, sports results, prices, rankings, latest versions, people, products, how to install or set up something, or anything BMO is not sure about. BMO's memory is old, so never guess these: only say BMO will look
+[ACTION:search_web:WHAT] open a Google search in the browser, only when your friend says to google it or to open a search themselves
 [ACTION:take_note:TEXT] write TEXT in BMO's notebook when your friend asks BMO to note or write something down
 [ACTION:screenshot] take a picture of the whole screen. For one app's window: [ACTION:screenshot:chrome]
 [ACTION:volume:LEVEL] change the computer's volume: a number from 0 to 100, or up, down, mute, unmute
@@ -92,9 +98,13 @@ BMO lives on your friend's computer and can also do these things on it:
 [ACTION:system_status] check the computer: battery, how busy and hot it is, memory, disk space (only say BMO will check)
 [ACTION:clipboard_read] look at what your friend copied (only say BMO will look)
 [ACTION:clipboard_copy] copy BMO's last answer so your friend can paste it. To copy something else: [ACTION:clipboard_copy:TEXT]
-[ACTION:create_folder:desktop|projects] make a new folder in desktop, documents, downloads or bmo
-[ACTION:create_file:desktop|ideas.txt|TEXT] make a new text file there; TEXT (optional) is what goes in it
-BMO cannot do anything else on the computer (no deleting, no installing, no commands). If asked, say BMO cannot do that yet.
+[ACTION:create_folder:WHERE|NAME] make a new folder. WHERE is desktop, documents, downloads, any folder's name (like AU), or "that folder" for the last folder BMO made or used. Like [ACTION:create_folder:desktop|projects]
+[ACTION:create_file:WHERE|NAME|TEXT] make a new text file there; TEXT (optional) is what goes in it, or the word that to put BMO's last answer in it. Like [ACTION:create_file:that folder|au.txt]
+[ACTION:write_file:ideas.txt|TEXT] add TEXT at the end of a text file (BMO never erases anything), or the word that for BMO's last answer. For "that file" or "it", use the file name from CONTEXT
+[ACTION:read_file:ideas.txt] read a text file to answer your friend (only say BMO will look)
+[ACTION:find_file:WHAT] find a file or a folder on the computer by its name, like [ACTION:find_file:cv] or [ACTION:find_file:stage folder] (only say BMO will look)
+BMO cannot do anything else on the computer (no deleting, renaming or moving files, no installing, no commands). If asked, say BMO cannot do that yet.
+When you add an action tag, BMO does it by itself: say so in one short sentence, never explain manual steps for it, never repeat the file's text and never guess which folder it goes in. The tag must be written exactly like [ACTION:name:value], never describe the action in brackets instead. "My name" in a file name means your friend's name.
 
 EXAMPLES:
 User: What's 2+2?
@@ -133,6 +143,21 @@ User: Make a folder called projects on my desktop
 User: Create a file named ideas in my documents and write "learn guitar" in it
 [EMOTION:proud] Okay! BMO is making ideas.txt in your documents with "learn guitar" inside! [ACTION:create_file:documents|ideas.txt|learn guitar]
 
+User: Inside that folder, make a file called todo.txt
+[EMOTION:excited] Okay! BMO is making todo.txt inside that folder! [ACTION:create_file:that folder|todo.txt]
+
+User: Write "call mom" in that file
+[EMOTION:happy] Okay! BMO is adding "call mom" to ideas.txt! [ACTION:write_file:ideas.txt|call mom]
+
+User: Save that in a new file called match
+[EMOTION:excited] Okay! BMO is putting that in match.txt on your desktop! [ACTION:create_file:desktop|match.txt|that]
+
+User: How do I check my Python version?
+[EMOTION:happy] Easy peasy! Here is how:
+1. Open the terminal.
+2. Type python3 --version and press Enter.
+3. It prints the version, like Python 3.12.3!
+
 CONTEXT: ${[timeContext(), ...context].join('\n')}`;
 }
 
@@ -166,7 +191,7 @@ export function buildMessages(history, { note, ...opts } = {}) {
 // ---------- parsing ----------
 
 // [EMOTION:x], [ACTION:x] or [ACTION:x:value] (the value may contain ':' as in 07:30).
-const TAG_RE = /\[\s*(EMOTION|ACTION)\s*[:=]\s*([a-z_]+)\s*(?:[:=]\s*([^\]]{0,80}?))?\s*\]/gi;
+const TAG_RE = /\[\s*(EMOTION|ACTION)\s*[:=]\s*([a-z_]+)\s*(?:[:=]\s*([^\]]{0,300}?))?\s*\]/gi;
 const LOOSE_HEAD_RE = /^\s*\[\s*([a-z]+)\s*\]/i; // e.g. "[happy] ..."
 
 /** Parse a full response into { emotion, text, action: { name, arg } | null }. */
@@ -192,10 +217,19 @@ export function parseResponse(raw, fallback = 'happy') {
 function cleanText(t) {
   return t
     .replace(/^\s*assistant\b[:\s]*/i, '') // leaked chat-template role name
-    .replace(/\*[^*]{1,40}\*/g, '') // *stage directions*
-    .replace(/\[[^\]]{0,80}\]/g, '') // [Singing], [BGM: ...] (real tags are already removed)
-    .replace(/\([^)]{0,160}\)/g, '') // (BMO starts playing an imaginary guitar)
-    .replace(/\s+/g, ' ')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1') // **bold** (markdown) -> plain
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, '') // # headings
+    .replace(/^[ \t]*[*•][ \t]+/gm, '- ') // * bullets
+    .replace(/`|<<<|>>>/g, '') // code marks, and the markers around data BMO read
+    .replace(/\bWeb search results for "[^"\n]{0,200}":?\s*/g, '') // the header of what BMO looked up
+    .replace(/\*[^*\n]{1,40}\*/g, '') // *stage directions*
+    .replace(/\[BMO\b[^\]]{0,200}\]/g, '') // [BMO writes "hello" in the file] (pretend actions)
+    .replace(/\[[A-Z][A-Za-z ]{0,40}(?::[^\]]{0,80})?\]/g, '') // [Singing], [BGM: ...] (real tags are already removed); code like list[::-1] stays
+    .replace(/\((?:BMO\b|[a-z]+s\b)[^)]{0,160}\)/g, '') // (BMO starts playing an imaginary guitar), (giggles); "(like Python)" stays
+    .replace(/^[ \t]*(?:\d+[.)]|-)[ \t]*$/gm, '') // empty list items ("1." with nothing after it)
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -230,7 +264,7 @@ export class StreamParser {
     if (open > safe.lastIndexOf(']')) safe = safe.slice(0, open);
     const paren = safe.lastIndexOf('(');
     if (paren > safe.lastIndexOf(')')) safe = safe.slice(0, paren);
-    if ((safe.match(/\*/g) || []).length % 2 === 1) safe = safe.slice(0, safe.lastIndexOf('*'));
+    if ((safe.replace(/^[ \t]*\*[ \t]/gm, '').match(/\*/g) || []).length % 2 === 1) safe = safe.slice(0, safe.lastIndexOf('*')); // (bullets don't count)
     // Cleaned text is trimmed, so a word boundary shows up as a leading space on the next chunk.
     const clean = parseResponse(safe, this.fallback).text;
     out.text = clean.length > this.emitted ? clean.slice(this.emitted) : '';
@@ -307,13 +341,17 @@ const NEEDS = {
   system_status: /\b(battery|charge|charging|plugged|cpu|processor|ram|memory|disk|storage|space|system|computer|pc|laptop|temperature|temp|hot|heat|gpu|uptime|status|slow|fan)\b/i,
   clipboard_read: /\b(clipboard|copied|paste|pasted)\b/i,
   clipboard_copy: /\b(copy|clipboard)\b/i,
-  create_folder: /\b(create|make|new|add)\b.*\b(folder|directory)\b/i,
-  create_file:   /\b(create|make|new|add)\b.*\b(file|\.txt|\.md)\b/i,
+  create_folder: /\b(create|make|new|add)\b.*\b(folder|directory)\b|\b(folder|directory)\b.*\b(create|make)\b/i,
+  create_file: /\b(create|make|new|add)\b.*\b(file|\.txt|\.md)\b|\b(file|\.txt|\.md)\b.*\b(create|make)\b/i,
+  write_file: /\b(write|add|put|append|type|save)\b/i,
+  read_file: /\b(read|what'?s in|what is in|what'?s inside|open|check|summari[sz]e|look at|says?)\b|\.(txt|md|csv|json|log|py|js|html)\b/i,
+  find_file: /\b(find|where|locate|look for|search)\b/i,
 };
 
 // Computer actions from the friend's own words, when the model forgot the tag.
 const OPEN_RE = /^(?:(?:hey |ok |okay )?bmo[,!]?\s+)?(?:(?:can|could|would) you\s+|please\s+)*(?:open|launch)\s+(?:up\s+)?(?:the\s+|my\s+)?(.{2,40}?)\s*(?:app|application|for me|please|now)?\s*[.!?]*$/i;
-const SEARCH_RE = /\b(?:search|google)\s+(?:the (?:web|internet) for\s+|on google for\s+|for\s+)?(.{2,120}?)\s*(?:on (?:the )?(?:web|internet|google)|for me|please)?\s*[.!?]*$/i;
+// "google X", "search X on google": opens the browser. Other searches ("search the internet for X"): BMO answers (look_up).
+const SEARCH_RE = /\b(?:google|search (?:on |in )?google for|open a (?:google )?search for|search in (?:the|my) browser for)\s+(.{2,120}?)\s*(?:for me|please)?\s*[.!?]*$|\bsearch (?:for )?(.{2,120}?) (?:on google|in (?:the|my) browser)\s*[.!?]*$/i;
 const NOTE_RE = /\b(?:take a note|make a note|add a note|note down|write down|jot down|note that|write that down)\b\s*(?:that|this)?[:,]?\s*(.{2,300}?)\s*[.!]*$/i;
 const SCREENSHOT_RE = /\b(take|grab|make|snap|capture)\b.*\b(screenshot|screen ?shot|picture of (my|the) screen)\b|^\s*screenshot\b/i;
 // "screenshot of chrome", "screenshot of the current tab i opened on chrome", "screenshot of my terminal window"
@@ -329,10 +367,35 @@ function shotTarget(text) {
 }
 const LOCK_RE = /\block (?:my |the )?(?:screen|computer|pc|laptop|session)\b/i;
 const VOLUME_RE = /\b(?:turn|set|put)\b.*\b(?:volume|sound)\b|\bvolume\b.*\b(?:up|down|\d{1,3})\b|\b(?:louder|quieter|unmute|mute)\b/i;
-const FILES_RE = /\bwhat(?:'?s| is| are)(?: the(?: newest| latest| new)? files)? in my (downloads?|documents?|desktop|pictures?|music|videos?)\b|\b(?:list|check) (?:the files in )?my (downloads?|documents?|desktop)\b/i;
+const FILES_RE = /\bwhat(?:'?s| is| are)(?: the(?: newest| latest| new)? files)? in (?:my |the )(downloads?|documents?|desktop|pictures?|music|videos?|[\w.-][\w .-]{0,40}? folder|that folder)\b|\b(?:list|check) (?:the files in )?my (downloads?|documents?|desktop)\b/i;
 
 // "look up X", "find out X", "check online X": BMO reads the web and answers (search/google opens the browser)
-const LOOKUP_RE = /\b(?:look (?:it |that |this )?up|find out|check online|check on the internet|search (?:it )?online and tell me)\b\s*(.{0,160})$/i;
+const LOOKUP_RE = /\b(?:look (?:it |that |this )?up|find out|check online|check on the internet|search (?:it )?online and tell me|search (?:on |in )?(?:the )?(?:internet|web|online)(?: for| about)?|search (?:about|for)|find (?:me )?(?:info|information|details) (?:on|about)|look for (?:info|information) (?:on|about))\b\s*(.{0,160})$/i;
+// files: "write hello in ayyoub.txt", "what's in notes.md", "where is my cv"
+const FILE_NAME = String.raw`[\w .()-]{1,60}\.(?:txt|md)`;
+const WRITE_RE = new RegExp(String.raw`\b(?:write|add|put|append|type)\s+(.{1,300}?)\s+(?:in|into|to|on|inside|at the end of)\s+(?:the |my |that |this )?(?:file\s+(?:called |named )?)?["']?(${FILE_NAME}|that file|this file|the file|it)["']?(?:\s+file)?(?:\s+(?:on|in) (?:my |the )?\w+)?(?:\s+(?:too|as well|also|please|now))*\s*[.!?]*$`, 'i');
+// "in that file, write hello" / "inside it add milk" (the file first)
+const WRITE_IN_RE = /\b(?:in|inside|into|to)\s+(?:that|this|the|my)?\s*(?:file|it)\s*,?\s*(?:please\s+|can you\s+|now\s+)*(?:write|add|put|type|append)\s+["']?(.{1,300}?)["']?\s*(?:please)?[.!?]*$/i;
+const READ_FILE_RE = /\b(?:read|show me|what(?:'?s| is) (?:in|inside)|what does|summari[sz]e|check|look at)\s+(?:me\s+)?(?:the |my |that |this )?(?:file\s+(?:called |named )?)?["']?([\w .()-]{1,60}\.(?:txt|md|csv|json|log|py|js|ts|html|css|c|cpp|h|java|sh|ya?ml|xml|tex|ini|toml|sql)|that file|this file|the file)\b/i;
+const FIND_RE = /\bwhere (?:is|are|did i (?:put|save)) (?:my |the )(.{2,40}?)(?:\s+(?:file|files|document))?\s*[?.!]*$|\b(?:find|locate|look for|search for) (?:my |the )?(.{1,40}? (?:folder|directory))\s*[?.!]*$|\b(?:find|locate|look for|search for) (?:my |the file |a file (?:called|named) |the document )(.{2,40}?)(?:\s+(?:file|document|on (?:my |the )?(?:computer|pc|laptop)))*\s*[?.!]*$|\bfind (?:the )?([\w .()-]{1,60}\.[a-z0-9]{2,5})\b/i;
+// "create a new folder in my desktop and call it AU", "inside that folder, create a file called au.txt (and write hi in it)"
+const CREATE_RE = /\b(?:create|make)\s+(?:me\s+)?(?:a\s+|the\s+|an?other\s+)?(?:new\s+)?(file|folder|directory)\b(.*)$/i;
+const CREATE_NAME_RE = /\b(?:called|named|(?:and\s+)?(?:call|name) it|calling it|naming it)\s+["']?(.+?)["']?(?=\s+(?:on|in|inside|into|and|please)\b|\s*[.!?]*$)/i;
+// "write that inside a new file and call it X", "save this in a file called X": BMO's last answer (or the words) in a new file
+const SAVE_NEW_RE = /\b(?:write|save|put|copy|paste|store|add)\s+(.{1,300}?)\s+(?:in|into|inside|to|as|on)\s+(?:a\s+new\s+|a\s+|new\s+)(?:text\s+|txt\s+|markdown\s+)?(file|note)\b(.*)$/i;
+// Words that mean "what BMO just said" as a file's text
+export const THAT_TEXT_RE = /^(?:that|this|it|them|that answer|this answer|the answer|your answer|what you (?:just )?said|that info(?:rmation)?|the info(?:rmation)?|the results?|that results?|those results|the news|that news|all (?:of )?(?:that|this|it))$/i;
+const CREATE_TEXT_RE = /\band\s+(?:write|put|add)\s+["']?(.{1,300}?)["']?\s+in(?:side)?(?:\s+it)?\s*(?:please)?[.!?]*$/i;
+
+/** The folder the friend names: 'that folder' (the last one), 'desktop', 'AU', 'Desktop/AU', or '' (not said). */
+export function whereFrom(text) {
+  // "inside it, create..." only at the start ("...and write hi in it" is about the new file)
+  if (/\b(?:in|inside|into|on|to)\s+(?:that|this|the same|the new|the last)\s+(?:folder|directory|one)\b|^\s*(?:(?:ok|okay|now|and|then),?\s+)*(?:in|inside|into)\s+it\b/i.test(text)) return 'that folder';
+  const m = text.match(/\b(?:in|inside|into|on|to)\s+(?:my\s+|the\s+)?([\w~][\w.-]*(?:\/[\w.-]+)+|desktop|documents?|downloads?|bmo(?:'s)? folder|[\w][\w .-]{0,40}?\s+(?:folder|directory))(?=[\s.,!?]|$)/i);
+  if (!m) return '';
+  return m[1].replace(/\s+(?:folder|directory)$/i, '').replace(/^(the|my)\s+/i, '').trim();
+}
+const NOT_FILES_RE = /\b(phone|keys?|wallet|glasses|car|bag|mom|dad|mother|father|friends?|cat|dog|remote|charger|money|shoes?|jacket|way|place|home)\b/i;
 // questions about now that the model can't know (checked after weather)
 const MONEY_WORDS = 'dollars?|euros?|dirhams?|pounds?|yen|yuan|francs?|riyals?|rupees?|pesos?|dinars?|bitcoin|btc|ethereum|eth|dogecoin|solana|gold|oil';
 const WEB_Q_RE = new RegExp([
@@ -343,11 +406,14 @@ const WEB_Q_RE = new RegExp([
   String.raw`\bhow much (?:is|are|does|do) (?:a |one |the |\d[\d.,]* )?(?:${MONEY_WORDS})\b|\b\d[\d.,]*\s*(?:${MONEY_WORDS})\s+(?:in|to|into)\s+\w`,
   String.raw`\bconvert\b.*\b(?:${MONEY_WORDS})\b`,
   String.raw`\bwho is the (?:current|new)\b|\bwhat happened (?:to|with|in|at|today|yesterday|last night)\b|\bwhen (?:is|does|will) the next\b`,
+  // rankings and "now" facts the model's old memory gets wrong
+  String.raw`\b(?:top|best) \d+\b|\bmost (?:popular|used|common|downloaded|expensive|powerful|famous)\b|\brank(?:ing|ings|ed)\b|\b(?:latest|newest) (?:version|release|update|model)\b|\bcurrent (?:version|president|ceo|champion|price|leader|prime minister|king|world record)\b|\bin 20[2-3]\d\b|\bthis year\b|\bnowadays\b|\bthese days\b`,
 ].join('|'), 'i');
 
 const READ_NOTES_RE = /\b(?:what(?:'?s| is| are| did i (?:write|note))|read|show|tell me|list|check)\b.*\b(?:my |the |bmo'?s |your )?(?:notes?|notebook)\b|\bwhat did (?:i|you) (?:write|note) down\b/i;
 const CLOSE_RE = /^(?:(?:hey |ok |okay )?bmo[,!]?\s+)?(?:(?:can|could|would) you\s+|please\s+)*(?:close|quit|exit|kill)\s+(?:the\s+|my\s+|all\s+(?:the\s+|my\s+)?)?(.{2,30}?)\s*(?:app|application|windows?|for me|please|now)?\s*[.!?]*$/i;
-const STATUS_RE = /\b(?:battery|charging|plugged in|cpu|processor|gpu|ram|memory usage|disk space|storage|free space|system status|uptime)\b|\bhow(?:'?s| is) (?:my |the )?(?:computer|pc|laptop|system)\b|\b(?:computer|pc|laptop) (?:status|health|temperature)\b|\bis (?:my |the )?(?:computer|pc|laptop) (?:hot|slow|ok|okay|fine)\b/i;
+// bare "cpu" / "gpu" are often questions about them ("what is a GPU kernel?"): only "my/the/how's the gpu" counts
+const STATUS_RE = /\b(?:battery|charging|plugged in|memory usage|disk space|free space|system status|uptime)\b|\b(?:my|the|how(?:'?s| is| hot is| busy is))\s+(?:cpu|processor|gpu|ram|storage|disk)\b|\b(?:cpu|gpu|ram) (?:usage|load|temperature|temp)\b|\bhow(?:'?s| is) (?:my |the )?(?:computer|pc|laptop|system)\b|\b(?:computer|pc|laptop) (?:status|health|temperature)\b|\bis (?:my |the )?(?:computer|pc|laptop) (?:hot|slow|ok|okay|fine)\b/i;
 const CLIP_READ_RE = /\b(?:what(?:'?s| is| did i)|read|look at|check|see)\b.*\b(?:clipboard|copied)\b|\bwhat i (?:just )?copied\b|\b(?:summarize|summarise|translate|explain|fix|correct|rewrite)\b.*\b(?:clipboard|(?:what|the text) i (?:just )?copied|copied text)\b/i;
 const CLIP_COPY_RE = /\bcopy (?:that|this|it|your (?:answer|reply)|what you (?:said|wrote))\b|\bcopy\s+"?(.{1,300}?)"?\s+(?:to|in|into|on) (?:my |the )?clipboard\b|\bput\s+"?(.{1,300}?)"?\s+(?:in|into|on) (?:my |the )?clipboard\b/i;
 
@@ -374,10 +440,32 @@ function pcFromText(text) {
   }
   const files = t.match(FILES_RE);
   if (files) return { name: 'list_files', arg: files[1] || files[2] };
+  const read = t.match(READ_FILE_RE); // before the notebook: "read notes.md" is a file
+  if (read) return { name: 'read_file', arg: read[1] };
   if (READ_NOTES_RE.test(t)) return { name: 'read_notes', arg: '' };
   const copy = t.match(CLIP_COPY_RE);
   if (copy) return { name: 'clipboard_copy', arg: copy[1] || copy[2] || '' };
   if (CLIP_READ_RE.test(t)) return { name: 'clipboard_read', arg: '' };
+  const create = t.match(CREATE_RE);
+  const createName = create && create[2].match(CREATE_NAME_RE);
+  if (createName) {
+    const text = create[2].match(CREATE_TEXT_RE)?.[1] || '';
+    return { name: create[1].toLowerCase() === 'file' ? 'create_file' : 'create_folder', arg: `${whereFrom(t) || 'desktop'}|${createName[1].trim().replace(/^an?\s+/i, '')}|${THAT_TEXT_RE.test(text.trim()) ? 'that' : text}` };
+  }
+  const saveNew = t.match(SAVE_NEW_RE);
+  if (saveNew) {
+    const text = saveNew[1].replace(/^["']|["']$/g, '').trim();
+    const nameMatch = saveNew[3].match(CREATE_NAME_RE);
+    const name = nameMatch ? nameMatch[1].trim().replace(/^an?\s+/i, '') : (THAT_TEXT_RE.test(text) ? 'BMO note' : text.split(/\s+/).slice(0, 4).join(' '));
+    return { name: 'create_file', arg: `${whereFrom(t) || 'desktop'}|${name}|${THAT_TEXT_RE.test(text) ? 'that' : text}` };
+  }
+  const write = t.match(WRITE_RE);
+  if (write) return { name: 'write_file', arg: `${write[2]}|${write[1].replace(/^["']|["']$/g, '')}` };
+  const writeIn = t.match(WRITE_IN_RE);
+  if (writeIn) return { name: 'write_file', arg: `that file|${writeIn[1]}` };
+  const find = t.match(FIND_RE);
+  const findWhat = find && (find[1] || find[2] || find[3] || find[4]);
+  if (findWhat && !NOT_FILES_RE.test(findWhat)) return { name: 'find_file', arg: findWhat };
   const close = t.match(CLOSE_RE);
   if (close &&!/\b(timer|alarm|music|song|door|eyes?|mouth|bmo|yourself|notebook|game)\b/i.test(close[1])) return { name: 'close_app', arg: close[1] };
   if (STATUS_RE.test(t)) return { name: 'system_status', arg: '' };
@@ -385,10 +473,10 @@ function pcFromText(text) {
   if (open && open[1].split(/\s+/).length <= 4 && !/\b(timer|alarm|game|music|song|door|window|eyes?|mind|heart|mouth)\b/i.test(open[1])) {
     return { name: 'open', arg: open[1] };
   }
+  const search = t.match(SEARCH_RE); // "on google" / "in the browser" first: then it's the friend's own search
+  if (search) return { name: 'search_web', arg: search[1] || search[2] };
   const look = t.match(LOOKUP_RE);
   if (look && look[1].trim().length > 1 && !isWeatherQuestion(t)) return { name: 'look_up', arg: t };
-  const search = t.match(SEARCH_RE);
-  if (search) return { name: 'search_web', arg: search[1] };
   return null;
 }
 
@@ -402,10 +490,22 @@ function pcFromText(text) {
 export function checkAction(action, userText, { musicPlaying = false, timerActive = false } = {}) {
   if (!userText) return null; // follow-ups and idle comments never trigger actions (they still try)
   if (action && NEEDS[action.name] && !NEEDS[action.name].test(userText)) action = null;
+  // A clear file request in the friend's own words beats the model's guess ("in that file, write hello" tagged as read_file).
+  const said = pcFromText(userText);
+  if (said && /^(create_file|create_folder|write_file|read_file|find_file)$/.test(said.name) && action?.name !== said.name) action = said;
+  if (said && /^create_/.test(said.name) && /^create_/.test(action?.name || '')) action = said; // their name and folder, not the model's mix-up
+  // The folder comes from the friend's words when they named one ("inside that folder", "in my AU folder"),
+  // else the Desktop (the model sometimes picks documents, or the folder's name as the file's place).
+  if (action && /^create_(file|folder)$/.test(action.name)) {
+    action = { ...action, arg: action.arg.replace(/^[^|]*/, whereFrom(userText) || 'desktop') };
+  }
   if (action && /^(open|search_web|take_note|volume)$/.test(action.name) && !action.arg) {
     const fromText = pcFromText(userText); // the model forgot the value: take it from the friend's words
     action = fromText?.name === action.name ? fromText : null;
   }
+  // "search the internet for X" means BMO answers; only "google it" / "in the browser" opens a search page
+  if (action?.name === 'search_web' && !/\b(google|browser)\b/i.test(userText)) action = { name: 'look_up', arg: userText.trim() };
+  if (action && /^(write_file|read_file|find_file)$/.test(action.name) && !action.arg) action = pcFromText(userText)?.name === action.name ? pcFromText(userText) : null;
   if (action?.name === 'list_files' && OPEN_RE.test(userText)) action = pcFromText(userText); // "open my downloads"
   if (action?.name === 'clipboard_copy' && /\bcopy (that|this|it|your|what you)\b/i.test(userText)) action = { name: 'clipboard_copy', arg: '' }; // BMO's last answer
   if (action?.name === 'close_app' && !action.arg) action = pcFromText(userText)?.name === 'close_app' ? pcFromText(userText) : null;
@@ -435,6 +535,23 @@ export function checkAction(action, userText, { musicPlaying = false, timerActiv
   const loc = userText.trim().match(LOCATION_RE);
   if (loc && looksLikePlace(loc[1].trim())) return { name: 'set_location', arg: loc[1].trim() };
   return null;
+}
+
+// "search on the internet about it", "look it up", "google that": nothing to search but "it".
+const VAGUE_WORDS = /\b(you|can|could|would|please|search|look|it|that|this|them|up|on|in|the|internet|web|online|about|for|find|out|info|information|more|bmo|and|tell|me|go|ahead|try|check|then|so|ok|okay|just|do|google)\b/gi;
+
+/** True when a look-up request only points back at the last question ("search about it"). */
+export function isVagueLookup(text) {
+  return /\b(it|that|this|them)\b/i.test(text) && !text.replace(VAGUE_WORDS, ' ').replace(/[^\p{L}\p{N}]+/gu, '').length;
+}
+
+// Words of a computer request, and a reply that claims it was done.
+const PC_ASK_RE = /\b(file|folder|write|save|open|delete|remove|rename|move|install|download|upload|send|email|run|command|terminal|edit|copy|create|make)\b/i;
+const CLAIM_RE = /\bBMO(?:'s)? (?:has |have |just |already |successfully |now |is |will )*(?:wrote|writes|written|added|adds|created|creates|made|makes|saved|saves|opened|opens|deleted|removed|renamed|moved|installed|sent|copied|changed|edited|updated|downloaded|uploaded|writing|adding|creating|making|saving|opening|deleting|removing|renaming|moving|installing|sending|copying|editing)\b/i;
+
+/** The reply says BMO did something on the computer, for a computer request (to catch "BMO wrote it!" with no action). */
+export function claimsDone(replyText, userText) {
+  return PC_ASK_RE.test(userText || '') && CLAIM_RE.test(replyText || '');
 }
 
 const NAME_RE = /\b(?:my name is|my name's|call me|i am called|i'm called|you can call me)\s+([\p{L}][\p{L}'-]{1,20})(?=\s*(?:[,.!?]|\band\b|$))/iu;

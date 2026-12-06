@@ -72,6 +72,7 @@ html, body {
 .bubble-text {
   max-height: 96px;
   overflow-y: auto;
+  white-space: pre-line; /* steps come on their own lines */
   overflow-wrap: anywhere;
   scrollbar-width: thin;
 }

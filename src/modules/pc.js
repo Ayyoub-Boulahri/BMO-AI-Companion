@@ -181,7 +181,18 @@ async function open(query) {
   if (folder) {
     if (folder[1] === BMO_DIR) fs.mkdirSync(BMO_DIR, { recursive: true });
     const err = await shell.openPath(folder[1]);
-    return err ? { ok: false, error: err } : { ok: true, kind: 'folder', label: path.basename(folder[1]) || folder[1] };
+    return err ? { ok: false, error: err } : { ok: true, kind: 'folder', label: path.basename(folder[1]) || folder[1], path: folder[1], isDir: true };
+  }
+  if (/\b(folder|directory)$/i.test(query) || (path.isAbsolute(query) && fs.existsSync(query) && fs.statSync(query).isDirectory())) {
+    const dir = resolveDir(query); // "open the AU folder", or the last folder's path
+    if (dir) {
+      const err = await shell.openPath(dir.dir);
+      return err ? { ok: false, error: err } : { ok: true, kind: 'folder', label: path.basename(dir.dir), path: dir.dir, isDir: true };
+    }
+  }
+  if (/\.[a-z0-9]{1,5}$/i.test(query) || path.isAbsolute(query)) { // "open ideas.txt" / a path BMO gave
+    const res = await openFile(query);
+    if (res.ok || path.isAbsolute(query)) return res;
   }
   const exact = SITES[norm(query)];
   const a = exact ? null : await findApp(query);
@@ -194,6 +205,11 @@ async function open(query) {
     await shell.openExternal(url);
     return { ok: true, kind: 'url', label: new URL(url).hostname.replace(/^www\./, '') };
   }
+  const dir = resolveDir(query); // "open my stage folder", "open Desktop/AU"
+  if (dir) {
+    const err = await shell.openPath(dir.dir);
+    return err ? { ok: false, error: err } : { ok: true, kind: 'folder', label: path.basename(dir.dir), path: dir.dir, isDir: true };
+  }
   return { ok: false, error: 'not found' };
 }
 
@@ -205,40 +221,58 @@ async function search(query) {
 }
 
 
-// Creating files and folders: only in these folders, only these file types, never overwriting.
-const CREATE_IN = ['desktop', 'documents', 'downloads', 'bmo'];
+// Creating files and folders: in any folder of the home folder (not hidden ones like .ssh or
+// .config, not the home folder itself), only these file types, never overwriting anything.
+const CREATE_IN = ['desktop', 'documents', 'downloads', 'bmo']; // the usual places (prompt + defaults)
 const FILE_TYPES = ['.txt', '.md'];
+
+/**
+ * The folder the friend means: '' -> Desktop; "desktop", "my downloads"...; a full path BMO gave
+ * (the last folder); "Desktop/AU" (from home); else a folder found by its name ("the AU folder").
+ * -> { dir, label } or null
+ */
+function resolveDir(where) {
+  where = String(where || '').trim().replace(/^["']|["']$/g, '').replace(/\s+(folder|directory)$/i, '');
+  const known = findFolder(where || 'desktop');
+  if (known) return known[1] === HOME ? null : { dir: known[1], label: known[0] }; // (no XDG dirs: "documents" = home)
+  const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+  if (path.isAbsolute(where)) return isDir(where) && inHome(where) ? { dir: where, label: placeOf(path.join(where, 'x')) } : null;
+  if (where.includes('/')) {
+    const rel = path.join(HOME, where.replace(/^~\//, ''));
+    if (isDir(rel) && inHome(rel)) return { dir: rel, label: path.relative(HOME, rel) };
+  }
+  const hit = findFiles(where, { max: 1, dirs: true })[0];
+  return hit ? { dir: hit.path, label: path.relative(HOME, hit.path) } : null;
+}
 
 /** A new folder, e.g. createFolder('desktop', 'projects'). Refuses a name that already exists. */
 function createFolder(where, name) {
-  const found = findFolder(where || 'desktop')
-  if (!found || !CREATE_IN.includes(found[0])) return { ok: false, error: 'BMO cannot write there' }
-  const dir = found[1]
-  if (dir === HOME) return { ok: false, error: 'BMO cannot write there' } // no XDG dirs: "documents" falls back to home
+  const target = resolveDir(where)
+  if (!target) return { ok: false, error: 'folder not found', where }
+  const dir = target.dir
   name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').trim().slice(0, 80);
   if (!name) return { ok: false, error: 'empty folder name' }
   const full = path.resolve(dir, name)
-  if (!full.startsWith(dir + path.sep)) return { ok: false, error: 'not allowed' }
+  if (!full.startsWith(dir + path.sep) || !inHome(full)) return { ok: false, error: 'not allowed' }
   if (fs.existsSync(full)) return { ok: false, error: 'already exists' }
   fs.mkdirSync(full)
-  return { ok: true, kind: 'newfolder', label: `${name} in ${found[0]}`, path: full }
+  return { ok: true, kind: 'newfolder', label: `${name} in ${target.label}`, path: full }
 }
 
 /** A new text file with optional content; a taken name becomes "name (2).txt". */
 function createFile(where, name, text) {
-  const found = findFolder(where || 'desktop')
-  if (!found || !CREATE_IN.includes(found[0])) return { ok: false, error: 'BMO cannot write there' }
-  const dir = found[1]
-  if (dir === HOME) return { ok: false, error: 'BMO cannot write there' } // no XDG dirs: "documents" falls back to home
-  name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').trim().slice(0, 80);
+  const target = resolveDir(where)
+  if (!target) return { ok: false, error: 'folder not found', where }
+  const dir = target.dir
+  name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').replace(/\s+(\.[a-z0-9]{1,5})$/i, '$1').trim().slice(0, 80);
   if (!name) return { ok: false, error: 'empty file name' }
   if (!path.extname(name)) name += '.txt'
   if (!FILE_TYPES.includes(path.extname(name).toLowerCase())) return { ok: false, error: 'file type not allowed' }
   name = freeName(dir, name)
   const full = path.resolve(dir, name)
-  if (!full.startsWith(dir + path.sep)) return { ok: false, error: 'not allowed' }
+  if (!full.startsWith(dir + path.sep) || !inHome(full)) return { ok: false, error: 'not allowed' }
   fs.writeFileSync(full, text || '', { flag: 'wx' })
-  return { ok: true, kind: 'file', label: `${name} in ${found[0]}`, path: full }
+  return { ok: true, kind: 'file', label: `${name} in ${target.label}`, path: full }
 }
 
 /** "ideas.txt", or "ideas (2).txt", "ideas (3).txt"... if taken. */
@@ -251,6 +285,134 @@ function freeName(dir, name) {
     n++;
   }
   return candidate;
+}
+
+// ---------- files: find, read, write, open ----------
+// Reading, finding and writing: anywhere in the home folder except hidden folders (.ssh, .config...).
+// Writing: only .txt/.md files, and only by adding text at the end: BMO never erases what is in a file.
+
+const READ_TYPES = new Set(['.txt', '.md', '.csv', '.json', '.log', '.py', '.js', '.ts', '.html', '.css', '.c', '.cpp',
+  '.h', '.java', '.sh', '.yml', '.yaml', '.xml', '.ini', '.toml', '.sql', '.tex', '.srt']);
+// what "open" may hand to its default app (no scripts, launchers or programs)
+const OPEN_RE = /\.(txt|md|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|csv|json|png|jpe?g|gif|webp|svg|bmp|mp4|mkv|webm|avi|mov|mp3|wav|ogg|flac|m4a|zip|html?|py|js|ts|c|cpp|h|java|tex|ipynb)$/i;
+const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'venv', 'env', 'site-packages', 'dist', 'build', 'target', 'snap', 'miniconda3', 'anaconda3']);
+const FILLER_WORDS = /\b(my|the|a|an|file|files|document|called|named|in|on|from|folder|please)\b/g;
+
+/** Inside the home folder, with no hidden folder on the way (.ssh, .config, .local...). */
+function inHome(p) {
+  const rel = path.relative(HOME, p);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.split(path.sep).some((part) => part.startsWith('.'));
+}
+
+/** Where a file is, in words: 'desktop', 'documents', or its folder relative to home ('Desktop/ayyoub/cvs'). */
+const placeOf = (p) => {
+  const dir = path.dirname(p);
+  const known = Object.entries(folders()).find(([k, d]) => d === dir && k !== 'home' && k !== 'photos' && k !== 'notes');
+  return known ? known[0] : path.relative(HOME, dir) || 'home';
+};
+
+/**
+ * Files in the home folder whose name has every word of the query ("cv" -> CV_Ayyoub.pdf),
+ * shallow folders first, then newest. Stops after ~2.5 s or 80 000 entries.
+ */
+function findFiles(query, { max = 8, limitMs = 2500, dirs = false, files = !dirs } = {}) {
+  const q = String(query || '').trim().toLowerCase();
+  const ext = (q.match(/\.[a-z0-9]{1,5}$/) || [''])[0];
+  const want = norm(ext ? q.slice(0, -ext.length) : q).replace(FILLER_WORDS, ' ').split(' ').filter(Boolean);
+  if (!want.length) return [];
+  const start = Date.now();
+  const found = [];
+  const queue = [[HOME, 0]];
+  let seen = 0;
+  while (queue.length && Date.now() - start < limitMs && seen < 80000) {
+    const [dir, depth] = queue.shift();
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      seen++;
+      if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      const isDir = e.isDirectory();
+      if (isDir && depth < 6) queue.push([full, depth + 1]);
+      if (isDir ? !dirs : !(files && e.isFile())) continue;
+      const name = e.name.toLowerCase();
+      if (ext && !name.endsWith(ext)) continue;
+      const plain = norm(name);
+      if (!want.every((w) => plain.includes(w))) continue;
+      let mtime = 0;
+      try { mtime = fs.statSync(full).mtimeMs; } catch { /* gone */ }
+      found.push({ path: full, name: e.name, dir: isDir, exact: name === q || name === `${q}.txt`, depth, mtime });
+    }
+  }
+  found.sort((a, b) => b.exact - a.exact || a.depth - b.depth || b.mtime - a.mtime);
+  return found.slice(0, max);
+}
+
+/** "find my cv" / "where is my stage folder" -> { ok, kind:'find', files: [{ name, where, path, dir }] } (files and folders) */
+function find(query) {
+  const onlyDirs = /\b(folder|folders|directory|directories)\b/i.test(query);
+  const list = findFiles(query.replace(/\b(folder|folders|directory|directories)\b/gi, ' '), { dirs: true, files: !onlyDirs });
+  if (!list.length) return { ok: false, error: 'not found' };
+  return {
+    ok: true, kind: 'find', label: list[0].name, path: list[0].path, dir: list[0].dir,
+    files: list.map((f) => ({ name: f.name, where: placeOf(f.path), path: f.path, dir: f.dir, when: new Date(f.mtime).toISOString().slice(0, 10) })),
+  };
+}
+
+/** A file named by the friend: a full path BMO gave, else a name looked up in the home folder. */
+function resolveFile(name) {
+  name = String(name || '').trim().replace(/^["']|["']$/g, '');
+  if (!name) return null;
+  if (path.isAbsolute(name)) return fs.existsSync(name) && inHome(name) ? name : null;
+  const hit = findFiles(name, { max: 1 })[0];
+  return hit ? hit.path : null;
+}
+
+/** Read a text file (first 6000 characters) -> { ok, kind:'file', label, path, text, cut } */
+function readText(name) {
+  const full = resolveFile(name);
+  if (!full) return { ok: false, error: 'not found' };
+  if (!READ_TYPES.has(path.extname(full).toLowerCase())) return { ok: false, error: 'not a text file', label: path.basename(full) };
+  const size = fs.statSync(full).size;
+  const fd = fs.openSync(full, 'r');
+  const buf = Buffer.alloc(Math.min(size, 6000));
+  fs.readSync(fd, buf, 0, buf.length, 0);
+  fs.closeSync(fd);
+  return { ok: true, kind: 'file', label: `${path.basename(full)} in ${placeOf(full)}`, name: path.basename(full), path: full, text: buf.toString('utf8'), cut: size > 6000, size };
+}
+
+/** Folder of the CREATE_IN list that holds this path (directly or in a subfolder), or null. */
+function writableRoot(full) {
+  return inHome(full) && path.dirname(full) !== HOME ? path.dirname(full) : null;
+}
+
+/**
+ * Add text at the end of a .txt/.md file (never erases). If no such file exists yet, it is
+ * created on the Desktop. -> { ok, kind:'file', label, path, created }
+ */
+function writeFile(name, text) {
+  text = String(text || '').replace(/\r/g, '').trim().slice(0, 5000);
+  if (!text) return { ok: false, error: 'nothing to write' };
+  let full = resolveFile(name);
+  if (full && !writableRoot(full)) return { ok: false, error: 'BMO cannot write there' };
+  if (!full) {
+    if (path.isAbsolute(String(name))) return { ok: false, error: 'not found' };
+    const made = createFile('desktop', name, text);
+    return made.ok ? { ...made, created: true } : made;
+  }
+  if (!FILE_TYPES.includes(path.extname(full).toLowerCase())) return { ok: false, error: 'file type not allowed' };
+  const old = fs.readFileSync(full, 'utf8');
+  fs.appendFileSync(full, `${old && !old.endsWith('\n') ? '\n' : ''}${text}\n`);
+  return { ok: true, kind: 'file', label: `${path.basename(full)} in ${placeOf(full)}`, path: full, created: false };
+}
+
+/** Open a file with its default app (documents, pictures, music...; never programs or scripts). */
+async function openFile(name) {
+  const full = resolveFile(name);
+  if (!full) return { ok: false, error: 'not found' };
+  if (!OPEN_RE.test(full)) return { ok: false, error: 'BMO only opens documents, pictures, music and videos' };
+  const err = await shell.openPath(full);
+  return err ? { ok: false, error: err } : { ok: true, kind: 'file', label: path.basename(full), path: full };
 }
 
 /** Append a line to ~/BMO/notes.md (BMO's own folder; nothing is ever overwritten). */
@@ -390,7 +552,11 @@ async function lock() {
 
 /** The most recent files of a known folder (names only). */
 function files(query) {
-  const folder = findFolder(query || 'downloads');
+  let folder = findFolder(query || 'downloads');
+  if (!folder) { // "what's in my AU folder", or a path BMO gave
+    const dir = resolveDir(query);
+    folder = dir && [path.basename(dir.dir), dir.dir];
+  }
   if (!folder) return { ok: false, error: 'unknown folder' };
   let entries = [];
   try {
@@ -409,6 +575,7 @@ function files(query) {
     ok: true,
     kind: 'files',
     label: path.basename(folder[1]),
+    path: folder[1],
     folder: folder[0],
     count: entries.length,
     recent: entries.slice(0, 8).map((e) => (e.dir ? `${e.name}/` : e.name)),
@@ -529,5 +696,5 @@ async function clipboardWrite(text) {
 
 module.exports = {
   open, search, note, screenshot, volume, lock, files, readNotes, closeApp, status, clipboardRead, clipboardWrite,
-  createFile, createFolder, findApp, findFolder, findSite, BMO_DIR, CREATE_IN,
+  createFile, createFolder, find, readText, writeFile, openFile, inHome, resolveDir, findApp, findFolder, findSite, BMO_DIR, CREATE_IN,
 };

@@ -87,7 +87,8 @@ async function streamChat({ messages, signal, onDelta }, run) {
       messages,
       stream: true,
       keep_alive: '30m',
-      options: { temperature: 0.8, top_p: 0.9, num_predict: 220, repeat_penalty: 1.1 },
+      // num_predict: room for full answers (steps, explanations); num_ctx: the long prompt + web pages fit
+      options: { temperature: 0.8, top_p: 0.9, num_predict: 700, num_ctx: 8192, repeat_penalty: 1.1 },
     }),
   });
   if (!res.ok) throw new Error(`Ollama /api/chat HTTP ${res.status}: ${await res.text()}`);
