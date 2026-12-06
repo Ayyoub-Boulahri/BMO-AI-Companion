@@ -3,3 +3,6 @@ out/
 dist/
 *.log
 .claude/settings.local.json
+docker/.env
+docker/.bmo.pid
+docker/bmo.ico

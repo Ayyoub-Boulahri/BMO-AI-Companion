@@ -7,6 +7,8 @@ const path = require('path');
 
 const SERVER = path.join(__dirname, 'stt_server.py');
 const MODEL = process.env.BMO_STT_MODEL || 'small.en';
+// Set by docker/bmo.sh / bmo.ps1: run the worker inside that container (src/voice is mounted at /app).
+const CONTAINER = process.env.BMO_VOICE_CONTAINER;
 
 function findPython() {
   if (process.env.BMO_PYTHON) return process.env.BMO_PYTHON;
@@ -38,11 +40,18 @@ function fail(error) {
 
 function start() {
   if (proc) return;
-  const py = findPython();
-  if (!py) return fail('python not found (set BMO_PYTHON)');
+  let cmd;
+  let args;
+  if (CONTAINER) {
+    cmd = 'docker';
+    args = ['exec', '-i', '-e', `BMO_STT_MODEL=${MODEL}`, CONTAINER, 'python', '-I', '/app/stt_server.py'];
+  } else {
+    cmd = findPython();
+    if (!cmd) return fail('python not found (set BMO_PYTHON)');
+    args = ['-I', SERVER]; // -I: isolated mode, don't import modules from the current directory.
+  }
   state = { ok: true, ready: false, model: MODEL };
-  // -I: isolated mode, don't import modules from the current directory.
-  proc = spawn(py, ['-I', SERVER], {
+  proc = spawn(cmd, args, {
     env: { ...process.env, BMO_STT_MODEL: MODEL },
     stdio: ['pipe', 'pipe', 'pipe'],
   });

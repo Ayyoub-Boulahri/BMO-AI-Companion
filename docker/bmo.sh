@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# BMO launcher (Linux).
+#   bmo.sh start       start the containers, then the BMO window
+#   bmo.sh stop        close BMO and stop the containers (frees the model's memory)
+#   bmo.sh restart
+#   bmo.sh status
+#   bmo.sh logs
+#   bmo.sh uninstall [--purge]   remove shortcuts and containers (--purge: also the downloaded models)
+# Quitting BMO from its tray menu stops the containers too.
+set -uo pipefail
+
+DOCKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$DOCKER_DIR")"
+COMPOSE=(docker compose -f "$DOCKER_DIR/docker-compose.yml")
+PIDFILE="$DOCKER_DIR/.bmo.pid"
+LOG="$DOCKER_DIR/bmo.log"
+ELECTRON="$ROOT/node_modules/.bin/electron"
+
+BMO_VOICE=1
+if [ -f "$DOCKER_DIR/.env" ]; then set -a; . "$DOCKER_DIR/.env"; set +a; fi
+
+# Messages go to the terminal, or to a desktop notification when started from a shortcut.
+say() {
+  echo "BMO: $*"
+  if [ ! -t 1 ] && command -v notify-send >/dev/null; then
+    notify-send -i "$ROOT/assets/icon.png" BMO "$*" 2>/dev/null || true
+  fi
+}
+
+running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+services() { if [ "$BMO_VOICE" = 1 ]; then echo "ollama voice"; else echo "ollama"; fi; }
+
+wait_ollama() {
+  for _ in $(seq 1 90); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' bmo-ollama 2>/dev/null)" = healthy ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+app_env() {
+  export OLLAMA_HOST=http://127.0.0.1:11434
+  if [ "$BMO_VOICE" = 1 ]; then export BMO_VOICE_CONTAINER=bmo-voice; fi
+}
+
+start() {
+  [ -x "$ELECTRON" ] || { say "BMO isn't installed yet. Run docker/install.sh first."; exit 1; }
+  if running; then
+    # Already running (maybe hidden in the tray): a second launch just shows the window.
+    app_env; cd "$ROOT" && "$ELECTRON" . >/dev/null 2>&1
+    exit 0
+  fi
+  docker info >/dev/null 2>&1 || { say "Docker isn't running. Start Docker and try again."; exit 1; }
+
+  echo "BMO: starting the containers..."
+  # shellcheck disable=SC2046
+  "${COMPOSE[@]}" up -d $(services) >>"$LOG" 2>&1 || { say "Couldn't start the containers (see $LOG)."; exit 1; }
+  wait_ollama || { say "Ollama didn't start (see $LOG)."; exit 1; }
+
+  app_env
+  # New session, so "stop" can close Electron and all its helper processes at once.
+  # When BMO quits by itself (tray > Quit BMO), the containers are stopped too.
+  setsid bash -c 'cd "$1" && "$2" .; "$3" stop-services' _ "$ROOT" "$ELECTRON" "$DOCKER_DIR/bmo.sh" \
+    >>"$LOG" 2>&1 </dev/null &
+  echo $! >"$PIDFILE"
+  echo "BMO: running. Logs: $LOG"
+}
+
+stop_services() {
+  "${COMPOSE[@]}" stop >>"$LOG" 2>&1
+  rm -f "$PIDFILE"
+}
+
+stop() {
+  if running; then kill -TERM -- "-$(cat "$PIDFILE")" 2>/dev/null; fi
+  stop_services
+  say "BMO is off."
+}
+
+status() {
+  if running; then echo "BMO window: running (pid $(cat "$PIDFILE"))"; else echo "BMO window: not running"; fi
+  "${COMPOSE[@]}" ps --all
+}
+
+uninstall() {
+  stop >/dev/null
+  local desk
+  desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+  rm -f "$desk/bmo.desktop" "$desk/bmo-stop.desktop" "$HOME/.local/share/applications/bmo.desktop"
+  if [ "${1:-}" = --purge ]; then
+    "${COMPOSE[@]}" down --volumes --rmi local
+    echo "Removed the shortcuts, containers, voice image and downloaded models."
+  else
+    "${COMPOSE[@]}" down
+    echo "Removed the shortcuts and containers. Models are kept (use --purge to delete them)."
+  fi
+}
+
+case "${1:-start}" in
+  start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  status) status ;;
+  logs) tail -n 60 "$LOG" ;;
+  stop-services) stop_services ;;
+  uninstall) uninstall "${2:-}" ;;
+  *) echo "usage: $0 {start|stop|restart|status|logs|uninstall [--purge]}"; exit 2 ;;
+esac
