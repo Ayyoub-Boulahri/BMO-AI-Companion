@@ -63,6 +63,7 @@ services:
       - "127.0.0.1:9095:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
 
   loki:
@@ -87,8 +88,11 @@ services:
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/bmo.json
     volumes:
       - ./monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/bmo.yml:ro
+      - ./monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/bmo.yml:ro
+      - ./monitoring/grafana/bmo.json:/etc/grafana/dashboards/bmo.json:ro
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki]
 

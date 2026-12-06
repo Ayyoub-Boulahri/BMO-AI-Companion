@@ -1,0 +1,45 @@
+# Prometheus alert rules. Firing alerts show on the BMO dashboard ("Alerts firing"), in
+# Grafana > Alerting > Alert rules, and on http://localhost:9095/alerts.
+# (No Alertmanager, so nothing is sent anywhere: this is a single-computer setup.)
+groups:
+  - name: computer
+    rules:
+      - alert: DiskAlmostFull
+        expr: system_filesystem_usage_bytes{state="free", mountpoint!~"/boot.*"} < 3e9
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Less than 3 GB free on {{ $labels.mountpoint }}"
+          description: "Docker images, models and logs live here. Try: docker builder prune, docker image prune."
+
+      - alert: MemoryAlmostFull
+        expr: sum(system_memory_utilization_ratio{state="used"}) > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Memory is over 90% used"
+          description: "BMO's model may get slow or fail to load. A smaller model helps (install --model llama3.2:3b)."
+
+  - name: bmo
+    rules:
+      - alert: BmoRepliesSlow
+        expr: histogram_quantile(0.9, sum by (le) (rate(bmo_llm_time_to_first_token_seconds_bucket[10m]))) > 15
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "BMO takes more than 15s to start answering"
+          description: "Check CPU and memory on the dashboard, or use a smaller model."
+
+      - alert: BmoRepliesFailing
+        expr: sum(increase(bmo_llm_duration_seconds_count{outcome="error"}[10m])) >= 3
+        labels: { severity: critical }
+        annotations:
+          summary: "BMO's replies are failing"
+          description: "Ollama errors. See the BMO logs panel (level ERROR, module llm)."
+
+      - alert: BmoVoiceFailing
+        expr: sum by (kind) (increase(bmo_voice_duration_seconds_count{outcome="error"}[10m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "BMO's {{ $labels.kind }} keeps failing"
+          description: "tts: no internet, or edge-tts needs an update (docker compose build --no-cache voice). stt: see the logs panel."
