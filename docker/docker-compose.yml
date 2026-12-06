@@ -2,6 +2,10 @@
 # docker/install.sh (or install.ps1) sets it up and docker/bmo.sh (or bmo.ps1) starts/stops it.
 name: bmo
 
+# Optional monitoring stack (only with the "monitoring" profile), kept in its own folder.
+include:
+  - ../monitoring/compose.yml
+
 services:
   # The AI brain. Models are kept in the "ollama-models" volume.
   ollama:

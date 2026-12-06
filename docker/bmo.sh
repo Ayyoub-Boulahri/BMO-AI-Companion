@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # BMO launcher (Linux).
-#   bmo.sh start       start the containers, then the BMO window
+#   bmo.sh start [--monitoring]   start the containers, then the BMO window
+#                                 (--monitoring: also Grafana/Prometheus/Loki; on by default
+#                                  when installed with --monitoring)
 #   bmo.sh stop        close BMO and stop the containers (frees the model's memory)
 #   bmo.sh restart
 #   bmo.sh status
 #   bmo.sh logs
+#   bmo.sh dashboard   open Grafana (starts the monitoring containers if needed)
 #   bmo.sh uninstall [--purge]   remove shortcuts and containers (--purge: also the downloaded models)
 # Quitting BMO from its tray menu stops the containers too.
 set -uo pipefail
@@ -17,7 +20,13 @@ LOG="$DOCKER_DIR/bmo.log"
 ELECTRON="$ROOT/node_modules/.bin/electron"
 
 BMO_VOICE=1
+BMO_MONITORING=0
 if [ -f "$DOCKER_DIR/.env" ]; then set -a; . "$DOCKER_DIR/.env"; set +a; fi
+[ "${2:-}" = --monitoring ] && BMO_MONITORING=1
+# Lets stop/down/ps include the monitoring containers too (start names its services).
+export COMPOSE_PROFILES=monitoring
+GRAFANA_URL=http://localhost:3030
+MONITORING_SERVICES="otel-collector prometheus loki grafana"
 
 # Messages go to the terminal, or to a desktop notification when started from a shortcut.
 say() {
@@ -29,7 +38,12 @@ say() {
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 
-services() { if [ "$BMO_VOICE" = 1 ]; then echo "ollama voice"; else echo "ollama"; fi; }
+services() {
+  local s=ollama
+  [ "$BMO_VOICE" = 1 ] && s="$s voice"
+  [ "$BMO_MONITORING" = 1 ] && s="$s $MONITORING_SERVICES"
+  echo "$s"
+}
 
 wait_ollama() {
   for _ in $(seq 1 90); do
@@ -42,6 +56,7 @@ wait_ollama() {
 app_env() {
   export OLLAMA_HOST=http://127.0.0.1:11434
   if [ "$BMO_VOICE" = 1 ]; then export BMO_VOICE_CONTAINER=bmo-voice; fi
+  if [ "$BMO_MONITORING" = 1 ]; then export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318; fi
 }
 
 start() {
@@ -65,6 +80,16 @@ start() {
     >>"$LOG" 2>&1 </dev/null &
   echo $! >"$PIDFILE"
   echo "BMO: running. Logs: $LOG"
+  if [ "$BMO_MONITORING" = 1 ]; then echo "BMO: monitoring on $GRAFANA_URL"; fi
+}
+
+dashboard() {
+  docker info >/dev/null 2>&1 || { say "Docker isn't running. Start Docker and try again."; exit 1; }
+  # shellcheck disable=SC2086
+  "${COMPOSE[@]}" up -d $MONITORING_SERVICES >>"$LOG" 2>&1 || { say "Couldn't start the monitoring containers (see $LOG)."; exit 1; }
+  for _ in $(seq 1 30); do curl -sf "$GRAFANA_URL/api/health" >/dev/null 2>&1 && break; sleep 1; done
+  echo "BMO: dashboard on $GRAFANA_URL"
+  xdg-open "$GRAFANA_URL" >/dev/null 2>&1 &
 }
 
 stop_services() {
@@ -103,7 +128,8 @@ case "${1:-start}" in
   restart) stop; start ;;
   status) status ;;
   logs) tail -n 60 "$LOG" ;;
+  dashboard) dashboard ;;
   stop-services) stop_services ;;
   uninstall) uninstall "${2:-}" ;;
-  *) echo "usage: $0 {start|stop|restart|status|logs|uninstall [--purge]}"; exit 2 ;;
+  *) echo "usage: $0 {start [--monitoring]|stop|restart|status|logs|dashboard|uninstall [--purge]}"; exit 2 ;;
 esac
