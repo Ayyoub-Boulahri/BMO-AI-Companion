@@ -6,6 +6,11 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
 otlp:
   # Resource attributes to keep as labels (service.name already becomes "job").
   promote_resource_attributes:

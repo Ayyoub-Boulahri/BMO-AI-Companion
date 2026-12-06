@@ -87,7 +87,7 @@ if [ "$VOICE" = 1 ]; then
   services+=(voice)
 fi
 if [ "$MONITORING" = 1 ]; then
-  "${COMPOSE[@]}" --profile monitoring pull otel-collector prometheus loki grafana
+  "${COMPOSE[@]}" --profile monitoring pull otel-collector prometheus alertmanager loki grafana
 fi
 "${COMPOSE[@]}" up -d "${services[@]}"
 echo -n "Waiting for Ollama"

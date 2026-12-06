@@ -26,7 +26,7 @@ if [ -f "$DOCKER_DIR/.env" ]; then set -a; . "$DOCKER_DIR/.env"; set +a; fi
 # Lets stop/down/ps include the monitoring containers too (start names its services).
 export COMPOSE_PROFILES=monitoring
 GRAFANA_URL=http://localhost:3030
-MONITORING_SERVICES="otel-collector prometheus loki grafana"
+MONITORING_SERVICES="otel-collector prometheus alertmanager loki grafana"
 
 # Messages go to the terminal, or to a desktop notification when started from a shortcut.
 say() {

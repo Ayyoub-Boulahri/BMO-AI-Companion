@@ -66,7 +66,7 @@ Step 'Getting the containers ready'
 Compose pull ollama
 $services = @('ollama')
 if ($Voice) { Compose build voice; $services += 'voice' }
-if ($Monitoring) { Compose --profile monitoring pull otel-collector prometheus loki grafana }
+if ($Monitoring) { Compose --profile monitoring pull otel-collector prometheus alertmanager loki grafana }
 Compose (@('up', '-d') + $services)
 Write-Host -NoNewline 'Waiting for Ollama'
 for ($i = 0; $i -lt 90; $i++) {

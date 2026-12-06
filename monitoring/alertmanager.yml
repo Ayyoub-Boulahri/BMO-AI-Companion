@@ -1,0 +1,20 @@
+# Alertmanager: receives the alerts Prometheus fires (alerts.yml) and decides which ones
+# are worth telling: silenced ones (http://localhost:9093, or Grafana > Alerting > Silences)
+# and inhibited ones are hidden. BMO reads the remaining alerts from Alertmanager's API and
+# says them out loud (src/modules/alerts.js), so nothing is sent from here.
+
+route:
+  receiver: bmo
+  group_by: [alertname]
+  group_wait: 10s
+
+receivers:
+  - name: bmo # no integrations: BMO pulls the alerts itself (no port opened on the computer)
+
+# Don't tell about a symptom when its cause is already being told.
+inhibit_rules:
+  # Slow replies are expected while memory is full or the CPU is throttling from heat.
+  - source_matchers: [alertname = MemoryAlmostFull]
+    target_matchers: [alertname = BmoRepliesSlow]
+  - source_matchers: [alertname = CpuTooHot]
+    target_matchers: [alertname = BmoRepliesSlow]

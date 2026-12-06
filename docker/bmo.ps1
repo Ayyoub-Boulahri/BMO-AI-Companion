@@ -37,7 +37,7 @@ $WithMonitoring = $Monitoring -or $Config.BMO_MONITORING -eq '1'
 # Lets stop/down/ps include the monitoring containers too (start names its services).
 $env:COMPOSE_PROFILES = 'monitoring'
 $GrafanaUrl = 'http://localhost:3030'
-$MonitoringServices = @('otel-collector', 'prometheus', 'loki', 'grafana')
+$MonitoringServices = @('otel-collector', 'prometheus', 'alertmanager', 'loki', 'grafana')
 
 # Messages go to the console, plus a pop-up for problems (shortcuts run without a console).
 function Say([string]$Msg, [switch]$Problem) {
