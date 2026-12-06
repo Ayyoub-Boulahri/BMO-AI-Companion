@@ -1,4 +1,4 @@
-// Telemetry (runs in MAIN): metrics and logs for the monitoring stack (docker/monitoring).
+// Telemetry (runs in MAIN): metrics and logs for the monitoring stack (monitoring/).
 // Off unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docker/bmo.sh start --monitoring). When off,
 // the OpenTelemetry SDK is never loaded and every function here does nothing (logs still go
 // to the console). Nothing personal is recorded: no messages, transcripts or action arguments.
