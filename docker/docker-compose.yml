@@ -48,7 +48,7 @@ services:
     depends_on: [prometheus, loki]
 
   prometheus:
-    image: prom/prometheus:v3.0.1
+    image: prom/prometheus:v3.16.0
     container_name: bmo-prometheus
     profiles: [monitoring]
     command:
@@ -57,6 +57,8 @@ services:
       - --storage.tsdb.retention.time=7d
       - --storage.tsdb.retention.size=1GB
       - --web.enable-otlp-receiver
+      # Adds a 0 at each counter's start time, so the first event after BMO starts is counted.
+      - --enable-feature=created-timestamp-zero-ingestion
     ports:
       - "127.0.0.1:9095:9090"
     volumes:
