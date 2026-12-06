@@ -22,7 +22,10 @@ ELECTRON="$ROOT/node_modules/.bin/electron"
 
 BMO_VOICE=1
 BMO_MONITORING=0
+BMO_GPU=0
 if [ -f "$DOCKER_DIR/.env" ]; then set -a; . "$DOCKER_DIR/.env"; set +a; fi
+# The AI model on the NVIDIA GPU (install.sh sets BMO_GPU=1 once Docker can use it)
+if [ "$BMO_GPU" = 1 ]; then COMPOSE+=(-f "$DOCKER_DIR/gpu.yml"); fi
 [ "${2:-}" = --monitoring ] && BMO_MONITORING=1
 # Lets stop/down/ps include the monitoring containers too (start names its services).
 export COMPOSE_PROFILES=monitoring
@@ -83,8 +86,16 @@ start() {
   docker info >/dev/null 2>&1 || { say "Docker isn't running. Start Docker and try again."; exit 1; }
 
   echo "BMO: starting the containers..."
+  if [ -z "$(docker ps -q -f name='^bmo-ollama$' -f status=running)" ] && (exec 3<>/dev/tcp/127.0.0.1/11434) 2>/dev/null; then
+    say "Port 11434 is already in use, probably by Ollama installed on this computer. Stop it (sudo systemctl stop ollama) and start BMO again."
+    exit 1
+  fi
   # shellcheck disable=SC2046
-  "${COMPOSE[@]}" up -d $(services) >>"$LOG" 2>&1 || { say "Couldn't start the containers (see $LOG)."; exit 1; }
+  "${COMPOSE[@]}" up -d $(services) >>"$LOG" 2>&1 || {
+    # shellcheck disable=SC2046
+    "${COMPOSE[@]}" rm -sf $(services) >>"$LOG" 2>&1 # don't leave a half-started container behind
+    say "Couldn't start the containers (see $LOG)."; exit 1
+  }
   wait_ollama || { say "Ollama didn't start (see $LOG)."; exit 1; }
 
   app_env
@@ -135,6 +146,8 @@ stop() {
 status() {
   if running; then echo "BMO window: running (pid $(cat "$PIDFILE"))"; else echo "BMO window: not running"; fi
   "${COMPOSE[@]}" ps --all
+  # Which models are loaded, and on the GPU or the CPU
+  docker exec bmo-ollama ollama ps 2>/dev/null
 }
 
 uninstall() {

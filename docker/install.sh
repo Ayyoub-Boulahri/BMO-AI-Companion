@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # One-time BMO setup (Linux): app packages, Docker containers, AI model, desktop shortcuts.
 #
-#   docker/install.sh [--model NAME] [--no-voice] [--stt-model NAME] [--monitoring] [--no-shortcuts]
+#   docker/install.sh [--model NAME] [--no-voice] [--stt-model NAME] [--monitoring] [--no-gpu] [--no-shortcuts]
 #
 #   --model NAME      Ollama model to download (default llama3.1:8b, ~4.9 GB; llama3.2:3b is ~2 GB)
 #   --no-voice        skip the voice container (no talking / push-to-talk, saves ~1.5 GB)
 #   --stt-model NAME  Whisper model for push-to-talk (default small.en; base.en is smaller)
 #   --monitoring      also install the monitoring stack (Grafana on http://localhost:3030,
 #                     ~1.5 GB) and start it with BMO
+#   --no-gpu          run the AI model on the CPU even if there is an NVIDIA GPU (slower)
 #   --no-shortcuts    don't create the desktop / app-menu shortcuts
 #
 # Safe to run again (to change the model, or after pulling new code).
@@ -22,14 +23,16 @@ VOICE=1
 STT_MODEL=small.en
 SHORTCUTS=1
 MONITORING=0
+GPU=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL="$2"; shift 2 ;;
     --no-voice) VOICE=0; shift ;;
     --stt-model) STT_MODEL="$2"; shift 2 ;;
     --monitoring) MONITORING=1; shift ;;
+    --no-gpu) GPU=0; shift ;;
     --no-shortcuts) SHORTCUTS=0; shift ;;
-    -h|--help) sed -n 2,13p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,14p "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
 done
@@ -82,16 +85,67 @@ if [ -f "$sandbox" ] && [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_use
     || die "Couldn't set it up. Run: sudo chown root:root '$sandbox' && sudo chmod 4755 '$sandbox'"
 fi
 
+# ---------- containers ----------
+step "Getting the containers ready"
+"${COMPOSE[@]}" pull ollama
+
+# ---------- GPU ----------
+# Docker only hands an NVIDIA GPU to containers through the NVIDIA Container Toolkit. Without
+# it, Ollama silently runs on the CPU: an 8B model then answers several times slower.
+gpu_works() { # can a container see the GPU? (the toolkit puts nvidia-smi inside it)
+  docker run --rm --gpus all --entrypoint nvidia-smi ollama/ollama:latest -L >/dev/null 2>&1
+}
+wait_docker() { for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+install_toolkit() { # Debian / Ubuntu (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+  local key=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+  curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor --yes -o "$key" \
+    && curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+      | sed "s#deb https://#deb [signed-by=$key] https://#g" \
+      | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list >/dev/null \
+    && sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+}
+BMO_GPU=0
+if [ "$GPU" = 1 ] && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+  step "Setting up the NVIDIA GPU for the AI model"
+  nvidia-smi -L | sed 's/ (UUID.*//'
+  if ! gpu_works; then
+    echo "Docker can't use the GPU yet: it needs the NVIDIA Container Toolkit."
+    if ! command -v nvidia-ctk >/dev/null; then
+      if command -v apt-get >/dev/null && [ -t 0 ]; then
+        read -r -p "Install it now, so the AI model runs on the GPU (much faster; needs your password)? [Y/n] " ans
+        if [[ ! "$ans" =~ ^[Nn] ]]; then install_toolkit || echo "Couldn't install the NVIDIA Container Toolkit."; fi
+      else
+        echo "Install it (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run install.sh again."
+      fi
+    fi
+    if command -v nvidia-ctk >/dev/null; then
+      echo "Connecting it to Docker (restarts Docker; needs your password)."
+      sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker && wait_docker \
+        || echo "Couldn't set up Docker for the GPU."
+    fi
+  fi
+  if gpu_works; then
+    BMO_GPU=1
+    echo "The AI model will run on the GPU."
+  else
+    echo "The GPU isn't usable from Docker, so the AI model runs on the CPU (slower)."
+  fi
+fi
+if [ "$BMO_GPU" = 1 ]; then COMPOSE+=(-f "$DOCKER_DIR/gpu.yml"); fi
+
 cat >"$DOCKER_DIR/.env" <<EOF
 # Written by install.sh, read by docker-compose and bmo.sh.
 BMO_VOICE=$VOICE
 BMO_STT_MODEL=$STT_MODEL
 BMO_MONITORING=$MONITORING
+BMO_GPU=$BMO_GPU
 EOF
 
-# ---------- containers ----------
-step "Getting the containers ready"
-"${COMPOSE[@]}" pull ollama
+# Ollama installed on this computer usually listens on the same port (11434).
+if [ -z "$(docker ps -q -f name='^bmo-ollama$' -f status=running)" ] && (exec 3<>/dev/tcp/127.0.0.1/11434) 2>/dev/null; then
+  die "Port 11434 is already in use, probably by Ollama installed on this computer.
+Stop it first (sudo systemctl stop ollama; add 'sudo systemctl disable ollama' to keep it off after a reboot), then run install.sh again."
+fi
 services=(ollama)
 if [ "$VOICE" = 1 ]; then
   "${COMPOSE[@]}" build voice
@@ -100,7 +154,10 @@ fi
 if [ "$MONITORING" = 1 ]; then
   "${COMPOSE[@]}" --profile monitoring pull otel-collector prometheus alertmanager loki grafana
 fi
-"${COMPOSE[@]}" up -d "${services[@]}"
+"${COMPOSE[@]}" up -d "${services[@]}" || {
+  "${COMPOSE[@]}" rm -sf "${services[@]}" >/dev/null 2>&1 # a half-started container would stay broken (no network)
+  die "Couldn't start the containers (see the message above)."
+}
 echo -n "Waiting for Ollama"
 for _ in $(seq 1 90); do
   [ "$(docker inspect -f '{{.State.Health.Status}}' bmo-ollama)" = healthy ] && break
@@ -111,6 +168,10 @@ echo
 TTY=(); [ -t 1 ] && TTY=(-t)
 step "Downloading the AI model $MODEL (the big one, this takes a while)"
 docker exec "${TTY[@]}" bmo-ollama ollama pull "$MODEL"
+if [ "$BMO_GPU" = 1 ]; then # load it once: checks it really is on the GPU (and warms it up)
+  docker exec bmo-ollama ollama run "$MODEL" "Say hi" >/dev/null 2>&1
+  echo "The AI model runs on: $(docker exec bmo-ollama ollama ps | awk 'NR==2 {for (i=1; i<=NF; i++) if ($i ~ /GPU|CPU/) {print $(i-1), $i; exit}}')"
+fi
 
 if [ "$VOICE" = 1 ]; then
   step "Downloading the speech model $STT_MODEL"

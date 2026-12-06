@@ -1,0 +1,14 @@
+# Runs the AI model on an NVIDIA GPU (several times faster than the CPU).
+# Added on top of docker-compose.yml by install.sh / bmo.sh (and the .ps1 versions) when .env
+# has BMO_GPU=1, which install.sh sets once it has checked that Docker can use the GPU.
+# Needs the NVIDIA driver, plus the NVIDIA Container Toolkit on Linux (install.sh offers to
+# install it). Docker Desktop on Windows (WSL 2) has GPU support built in.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

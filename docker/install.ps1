@@ -1,13 +1,14 @@
 # One-time BMO setup (Windows): app packages, Docker containers, AI model, desktop shortcuts.
 # Easiest: double-click install.cmd. Or from PowerShell:
 #
-#   docker\install.ps1 [-Model NAME] [-NoVoice] [-SttModel NAME] [-Monitoring] [-NoShortcuts]
+#   docker\install.ps1 [-Model NAME] [-NoVoice] [-SttModel NAME] [-Monitoring] [-NoGpu] [-NoShortcuts]
 #
 #   -Model NAME      Ollama model to download (default llama3.1:8b, ~4.9 GB; llama3.2:3b is ~2 GB)
 #   -NoVoice         skip the voice container (no talking / push-to-talk, saves ~1.5 GB)
 #   -SttModel NAME   Whisper model for push-to-talk (default small.en; base.en is smaller)
 #   -Monitoring      also install the monitoring stack (Grafana on http://localhost:3030,
 #                    ~1.5 GB) and start it with BMO
+#   -NoGpu           run the AI model on the CPU even if there is an NVIDIA GPU (slower)
 #   -NoShortcuts     don't create the desktop / Start menu shortcuts
 #
 # Safe to run again (to change the model, or after pulling new code).
@@ -16,6 +17,7 @@ param(
   [switch]$NoVoice,
   [string]$SttModel = 'small.en',
   [switch]$Monitoring,
+  [switch]$NoGpu,
   [switch]$NoShortcuts
 )
 $ErrorActionPreference = 'Continue'
@@ -27,7 +29,8 @@ $Voice = -not $NoVoice
 
 function Step([string]$Msg) { Write-Host "`n==> $Msg" -ForegroundColor Cyan }
 function Die([string]$Msg) { Write-Host "Error: $Msg" -ForegroundColor Red; exit 1 }
-function Compose { & docker compose -f $ComposeFile @args; if ($LASTEXITCODE -ne 0) { Die "docker compose $args failed" } }
+$ComposeFiles = @('-f', $ComposeFile) # + gpu.yml once the GPU works
+function Compose { & docker compose @ComposeFiles @args; if ($LASTEXITCODE -ne 0) { Die "docker compose $args failed" } }
 
 # ---------- checks ----------
 Step "Checking what's needed"
@@ -58,12 +61,30 @@ $npmOk = $LASTEXITCODE -eq 0
 Pop-Location
 if (-not $npmOk) { Die 'npm ci failed' }
 
-$envText = "# Written by install.ps1, read by docker-compose and bmo.ps1.`nBMO_VOICE=$(if ($Voice) { 1 } else { 0 })`nBMO_STT_MODEL=$SttModel`nBMO_MONITORING=$(if ($Monitoring) { 1 } else { 0 })`n"
-[IO.File]::WriteAllText((Join-Path $DockerDir '.env'), $envText) # UTF-8 without BOM
-
 # ---------- containers ----------
 Step 'Getting the containers ready'
 Compose pull ollama
+
+# ---------- GPU ----------
+# Docker Desktop (WSL 2) passes an NVIDIA GPU to containers when asked; without it Ollama
+# runs on the CPU, several times slower.
+$gpu = $false
+if (-not $NoGpu -and (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
+  Step 'Checking the NVIDIA GPU for the AI model'
+  & nvidia-smi -L
+  & docker run --rm --gpus all --entrypoint nvidia-smi ollama/ollama:latest -L *> $null
+  if ($LASTEXITCODE -eq 0) {
+    $gpu = $true
+    $ComposeFiles += @('-f', (Join-Path $DockerDir 'gpu.yml'))
+    Write-Host 'The AI model will run on the GPU.'
+  } else {
+    Write-Host "Docker can't use the GPU, so the AI model runs on the CPU (slower)."
+    Write-Host 'Update the NVIDIA driver and Docker Desktop (WSL 2 backend), then run this again.'
+  }
+}
+
+$envText = "# Written by install.ps1, read by docker-compose and bmo.ps1.`nBMO_VOICE=$(if ($Voice) { 1 } else { 0 })`nBMO_STT_MODEL=$SttModel`nBMO_MONITORING=$(if ($Monitoring) { 1 } else { 0 })`nBMO_GPU=$(if ($gpu) { 1 } else { 0 })`n"
+[IO.File]::WriteAllText((Join-Path $DockerDir '.env'), $envText) # UTF-8 without BOM
 $services = @('ollama')
 if ($Voice) { Compose build voice; $services += 'voice' }
 if ($Monitoring) { Compose --profile monitoring pull otel-collector prometheus alertmanager loki grafana }
@@ -78,13 +99,17 @@ Write-Host ''
 Step "Downloading the AI model $Model (the big one, this takes a while)"
 & docker exec bmo-ollama ollama pull $Model
 if ($LASTEXITCODE -ne 0) { Die "Couldn't download $Model" }
+if ($gpu) { # load it once: checks it really is on the GPU (and warms it up)
+  & docker exec bmo-ollama ollama run $Model 'Say hi' *> $null
+  & docker exec bmo-ollama ollama ps
+}
 
 if ($Voice) {
   Step "Downloading the speech model $SttModel"
   & docker exec bmo-voice python -c "from faster_whisper import WhisperModel; WhisperModel('$SttModel', device='cpu', compute_type='int8'); print('ok')"
   if ($LASTEXITCODE -ne 0) { Die "Couldn't download the speech model $SttModel" }
 }
-& docker compose -f $ComposeFile --profile monitoring stop *> $null
+& docker compose @ComposeFiles --profile monitoring stop *> $null
 
 # ---------- shortcuts ----------
 if (-not $NoShortcuts) {

@@ -26,7 +26,7 @@ $PidFile = Join-Path $DockerDir '.bmo.pid'
 $Log = Join-Path $DockerDir 'bmo.log'
 $Electron = Join-Path $Root 'node_modules\electron\dist\electron.exe'
 
-$Config = @{ BMO_VOICE = '1'; BMO_MONITORING = '0' }
+$Config = @{ BMO_VOICE = '1'; BMO_MONITORING = '0'; BMO_GPU = '0' }
 $EnvFile = Join-Path $DockerDir '.env'
 if (Test-Path $EnvFile) {
   foreach ($line in Get-Content $EnvFile) {
@@ -34,6 +34,9 @@ if (Test-Path $EnvFile) {
   }
 }
 $Voice = $Config.BMO_VOICE -eq '1'
+# The AI model on the NVIDIA GPU (install.ps1 sets BMO_GPU=1 once Docker can use it)
+$ComposeFiles = @('-f', $ComposeFile)
+if ($Config.BMO_GPU -eq '1') { $ComposeFiles += @('-f', (Join-Path $DockerDir 'gpu.yml')) }
 $WithMonitoring = $Monitoring -or $Config.BMO_MONITORING -eq '1'
 # Lets stop/down/ps include the monitoring containers too (start names its services).
 $env:COMPOSE_PROFILES = 'monitoring'
@@ -50,7 +53,7 @@ function Say([string]$Msg, [switch]$Problem) {
 }
 
 function Invoke-Compose([string[]]$ComposeArgs) {
-  $out = & docker compose -f $ComposeFile @ComposeArgs 2>&1 | Out-String
+  $out = & docker compose @ComposeFiles @ComposeArgs 2>&1 | Out-String
   Add-Content -Path $Log -Value $out
   return $LASTEXITCODE -eq 0
 }
@@ -151,10 +154,10 @@ function Remove-Bmo {
     Remove-Item (Join-Path $dir 'BMO.lnk'), (Join-Path $dir 'Stop BMO.lnk'), (Join-Path $dir 'BMO Dashboard.lnk') -ErrorAction SilentlyContinue
   }
   if ($Purge) {
-    & docker compose -f $ComposeFile down --volumes --rmi local
+    & docker compose @ComposeFiles down --volumes --rmi local
     Write-Host 'Removed the shortcuts, containers, voice image and downloaded models.'
   } else {
-    & docker compose -f $ComposeFile down
+    & docker compose @ComposeFiles down
     Write-Host 'Removed the shortcuts and containers. Models are kept (use -Purge to delete them).'
   }
 }
@@ -166,7 +169,8 @@ switch ($Action) {
   'status' {
     $p = Get-BmoProcess
     if ($p) { Write-Host "BMO window: running (pid $($p.Id))" } else { Write-Host 'BMO window: not running' }
-    & docker compose -f $ComposeFile ps --all
+    & docker compose @ComposeFiles ps --all
+    & docker exec bmo-ollama ollama ps 2>$null # loaded models, on the GPU or the CPU
   }
   'logs' { if (Test-Path $Log) { Get-Content $Log -Tail 60 } }
   'dashboard' { Open-Dashboard }
