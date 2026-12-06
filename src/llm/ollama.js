@@ -2,6 +2,7 @@
 // The renderer talks to it through IPC (see main.js + preload.js).
 
 const settings = require('../settings');
+const telemetry = require('../telemetry');
 
 const BASE = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
 
@@ -51,6 +52,28 @@ async function status() {
  * @param {{messages: {role: string, content: string}[], signal?: AbortSignal, onDelta?: (s: string) => void}} p
  */
 async function chat({ messages, signal, onDelta }) {
+  const run = { started: performance.now(), firstToken: null, stats: null };
+  const seconds = (t) => (t - run.started) / 1000;
+  try {
+    const text = await streamChat({ messages, signal, onDelta }, run);
+    telemetry.llmReply({
+      model: cachedModel,
+      outcome: 'ok',
+      seconds: seconds(performance.now()),
+      firstToken: run.firstToken && seconds(run.firstToken),
+      stats: run.stats,
+    });
+    return text;
+  } catch (err) {
+    const outcome = signal?.aborted ? 'aborted' : 'error';
+    telemetry.llmReply({ model: cachedModel, outcome, seconds: seconds(performance.now()) });
+    if (outcome === 'error') telemetry.log.error('llm', 'reply failed', { model: cachedModel || 'unknown', error: err.message });
+    throw err;
+  }
+}
+
+/** The streaming request itself. Fills run.firstToken (time of the first word) and run.stats. */
+async function streamChat({ messages, signal, onDelta }, run) {
   if (!cachedModel) {
     const s = await status();
     if (!s.ok) throw new Error(s.error);
@@ -82,8 +105,10 @@ async function chat({ messages, signal, onDelta }) {
       if (!line) continue;
       const msg = JSON.parse(line);
       if (msg.error) throw new Error(msg.error);
+      if (msg.done) run.stats = msg; // token counts and timings
       const delta = msg.message?.content || '';
       if (delta) {
+        run.firstToken ??= performance.now();
         full += delta;
         onDelta?.(delta);
       }

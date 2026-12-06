@@ -25,7 +25,9 @@ function findEdgeTts() {
   return null;
 }
 
-const bin = findEdgeTts();
+// Set by docker/bmo.sh / bmo.ps1: edge-tts lives in that container and writes the MP3 to stdout.
+const CONTAINER = process.env.BMO_VOICE_CONTAINER;
+const bin = CONTAINER ? 'docker' : findEdgeTts();
 let counter = 0;
 
 function status() {
@@ -42,11 +44,25 @@ function sayable(text) {
 function speak(text) {
   if (!bin) return Promise.reject(new Error('edge-tts not found'));
   text = sayable(text);
-  const out = path.join(os.tmpdir(), `bmo-tts-${process.pid}-${counter++}.mp3`);
   const voice = settings.get().voice;
-  const args = [`--voice=${voice}`, `--rate=${settings.rateString()}`, `--pitch=${PITCH}`, `--text=${text}`, `--write-media=${out}`];
+  const args = [`--voice=${voice}`, `--rate=${settings.rateString()}`, `--pitch=${PITCH}`, `--text=${text}`];
   // edge-tts takes about as long as the speech: give long clips more time (~30 ms per character)
   const timeout = Math.min(90000, 15000 + text.length * 30);
+  if (CONTAINER) {
+    return new Promise((resolve, reject) => {
+      const opts = { timeout, encoding: 'buffer', maxBuffer: 32 * 1024 * 1024 };
+      execFile(bin, ['exec', CONTAINER, 'edge-tts', ...args, '--write-media=-'], opts, (err, stdout, stderr) => {
+        if (err?.killed) return reject(new Error(`edge-tts timed out after ${Math.round(timeout / 1000)} s (${text.length} characters)`));
+        if (err || !stdout.length) {
+          const why = (String(stderr || '') || err?.message || 'no audio').trim().split('\n').pop();
+          return reject(new Error(`edge-tts failed: ${why}`));
+        }
+        resolve(stdout);
+      });
+    });
+  }
+  const out = path.join(os.tmpdir(), `bmo-tts-${process.pid}-${counter++}.mp3`);
+  args.push(`--write-media=${out}`);
   return new Promise((resolve, reject) => {
     execFile(bin, args, { timeout }, (err, _stdout, stderr) => {
       if (err) {

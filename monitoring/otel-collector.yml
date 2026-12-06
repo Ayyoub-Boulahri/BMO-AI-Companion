@@ -1,0 +1,77 @@
+# OpenTelemetry Collector: the one place everything is sent to.
+#   in:  BMO's metrics and logs over OTLP (from the app on the host, port 4318),
+#        host metrics (CPU, memory, disk, load) and the BMO containers' resource usage
+#   out: metrics -> Prometheus (OTLP), logs -> Loki (OTLP)
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+  host_metrics:
+    root_path: /hostfs # the host's / is mounted here (see docker-compose.yml)
+    collection_interval: 15s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization: { enabled: true }
+      memory:
+        metrics:
+          system.memory.utilization: { enabled: true }
+      load: {}
+      filesystem:
+        include_fs_types:
+          fs_types: [ext4, xfs, btrfs, ntfs, ntfs3, vfat, exfat, zfs, f2fs]
+          match_type: strict
+        metrics:
+          system.filesystem.utilization: { enabled: true }
+
+  docker_stats:
+    endpoint: unix:///var/run/docker.sock
+    api_version: "1.44"
+    collection_interval: 15s
+
+processors:
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 200
+  batch: {}
+  # Name where the metrics come from (becomes the "job" label in Prometheus).
+  # "insert" keeps service.name when it's already set (BMO's own metrics say "bmo").
+  resource/host:
+    attributes:
+      - { key: service.name, value: host, action: insert }
+  resource/containers:
+    attributes:
+      - { key: service.name, value: containers, action: upsert }
+  # Only BMO's containers, not everything else running on Docker.
+  filter/bmo_containers:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'not IsMatch(resource.attributes["container.name"], "^bmo-")'
+
+exporters:
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+
+service:
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    metrics:
+      receivers: [otlp, host_metrics]
+      processors: [memory_limiter, resource/host, batch]
+      exporters: [otlp_http/prometheus]
+    metrics/containers:
+      receivers: [docker_stats]
+      processors: [memory_limiter, filter/bmo_containers, resource/containers, batch]
+      exporters: [otlp_http/prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/loki]
