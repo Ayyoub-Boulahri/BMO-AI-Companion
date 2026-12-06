@@ -128,4 +128,25 @@ function action(name, outcome) {
   m?.actions.add(1, { action: name, outcome });
 }
 
-module.exports = { ENABLED, init, shutdown, log, llmReply, timeVoice, action };
+/**
+ * Battery and CPU temperature, which the collector's host metrics don't have (needed for the
+ * battery / heat alerts). read() is called at each export and resolves like pc.status():
+ * { battery?: { percent, pluggedIn }, cpu?: { temp } }. Missing values are skipped.
+ */
+function observeComputer(read) {
+  if (!ENABLED) return;
+  const meter = metrics.getMeter('bmo', version);
+  const battery = meter.createObservableGauge('bmo.battery.level', { unit: '%', description: 'Battery charge' });
+  const plugged = meter.createObservableGauge('bmo.battery.plugged_in', { description: '1 when the charger is plugged in, else 0' });
+  const temp = meter.createObservableGauge('bmo.cpu.temperature', { unit: 'Cel', description: 'CPU package temperature' });
+  meter.addBatchObservableCallback(async (result) => {
+    try {
+      const s = await read();
+      if (Number.isFinite(s.battery?.percent)) result.observe(battery, s.battery.percent);
+      if (typeof s.battery?.pluggedIn === 'boolean') result.observe(plugged, s.battery.pluggedIn ? 1 : 0);
+      if (Number.isFinite(s.cpu?.temp)) result.observe(temp, s.cpu.temp);
+    } catch { /* no reading this time */ }
+  }, [battery, plugged, temp]);
+}
+
+module.exports = { ENABLED, init, shutdown, log, llmReply, timeVoice, action, observeComputer };

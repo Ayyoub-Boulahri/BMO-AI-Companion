@@ -235,6 +235,7 @@ app.on('second-instance', showWindow);
 app.whenReady().then(() => {
   if (!primary) return;
   telemetry.init(); // only with OTEL_EXPORTER_OTLP_ENDPOINT (docker/bmo.sh start --monitoring)
+  telemetry.observeComputer(() => pc.status()); // battery + CPU temperature, for the alerts
   telemetry.log.info('app', 'started', { version: app.getVersion() });
   settings.init(app.getPath('userData'));
   protocol.handle('bmo-media', serveMedia);
