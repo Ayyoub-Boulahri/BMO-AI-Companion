@@ -1,0 +1,75 @@
+# BMO's optional monitoring stack, used by docker/docker-compose.yml (include) with the
+# "monitoring" profile: docker/bmo.sh start --monitoring, or docker/bmo.sh dashboard.
+#   BMO and the host -> OpenTelemetry Collector -> Prometheus (metrics) + Loki (logs) -> Grafana
+# Everything is bound to 127.0.0.1: Grafana on http://localhost:3030, Prometheus on :9095.
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    container_name: bmo-otel-collector
+    profiles: [monitoring]
+    command: ["--config=/etc/otelcol/config.yml"]
+    # Root, to read the Docker socket for the containers' CPU/memory. Note: access to the
+    # socket (even read-only) means full control of Docker; fine on your own computer.
+    user: "0:0"
+    ports:
+      - "127.0.0.1:4318:4318" # OTLP/HTTP from the BMO app
+    volumes:
+      - ./otel-collector.yml:/etc/otelcol/config.yml:ro
+      - /:/hostfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [prometheus, loki]
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: bmo-prometheus
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+      - --web.enable-otlp-receiver
+      # Adds a 0 at each counter's start time, so the first event after BMO starts is counted.
+      - --enable-feature=created-timestamp-zero-ingestion
+    ports:
+      - "127.0.0.1:9095:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+
+  loki:
+    image: grafana/loki:3.7.10
+    container_name: bmo-loki
+    profiles: [monitoring]
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./loki.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: bmo-grafana
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:3030:3000"
+    environment:
+      # Local-only, so no login: you're the admin.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/bmo.json
+    volumes:
+      - ./grafana/datasources.yml:/etc/grafana/provisioning/datasources/bmo.yml:ro
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/bmo.yml:ro
+      - ./grafana/bmo.json:/etc/grafana/dashboards/bmo.json:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus, loki]
+
+volumes:
+  prometheus-data:
+  loki-data:
+  grafana-data:

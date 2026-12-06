@@ -1,0 +1,18 @@
+# Prometheus: stores the metrics. Nothing is scraped: the OpenTelemetry Collector pushes
+# everything over OTLP (started with --web.enable-otlp-receiver, see docker-compose.yml).
+global:
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+otlp:
+  # Resource attributes to keep as labels (service.name already becomes "job").
+  promote_resource_attributes:
+    - service.version
+    - container.name
+
+storage:
+  tsdb:
+    # Pushed samples can arrive a little late (batching, the app's 15s export interval).
+    out_of_order_time_window: 5m
