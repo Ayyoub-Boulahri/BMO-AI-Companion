@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = 'Continue'
 
 $DockerDir = $PSScriptRoot
-$Root = Split-Path $DockerDir -Parent
+$Root = Split-Path (Split-Path $DockerDir -Parent) -Parent  # the project folder
 $ComposeFile = Join-Path $DockerDir 'docker-compose.yml'
 $PidFile = Join-Path $DockerDir '.bmo.pid'
 $Log = Join-Path $DockerDir 'bmo.log'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time BMO setup (Linux): app packages, Docker containers, AI model, desktop shortcuts.
 #
-#   docker/install.sh [--model NAME] [--no-voice] [--stt-model NAME] [--monitoring] [--no-gpu] [--no-shortcuts]
+#   infra/docker/install.sh [--model NAME] [--no-voice] [--stt-model NAME] [--monitoring] [--no-gpu] [--no-shortcuts]
 #
 #   --model NAME      Ollama model to download (default llama3.1:8b, ~4.9 GB; llama3.2:3b is ~2 GB)
 #   --no-voice        skip the voice container (no talking / push-to-talk, saves ~1.5 GB)
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 DOCKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(dirname "$DOCKER_DIR")"
+ROOT="$(cd "$DOCKER_DIR/../.." && pwd)" # the project folder
 COMPOSE=(docker compose -f "$DOCKER_DIR/docker-compose.yml")
 
 MODEL=llama3.1:8b
@@ -226,8 +226,8 @@ EOF
 fi
 
 step "Done!"
-echo "Start BMO with the desktop icon, from the app menu, or: docker/bmo.sh start"
-echo "Stop it with 'Stop BMO', tray > Quit BMO, or: docker/bmo.sh stop"
+echo "Start BMO with the desktop icon, from the app menu, or: infra/docker/bmo.sh start"
+echo "Stop it with 'Stop BMO', tray > Quit BMO, or: infra/docker/bmo.sh stop"
 if [ "$MONITORING" = 1 ]; then
   echo "Monitoring starts with BMO: http://localhost:3030 (or right-click BMO > Open dashboard)"
 fi

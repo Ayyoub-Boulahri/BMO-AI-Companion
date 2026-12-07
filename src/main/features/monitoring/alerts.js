@@ -1,6 +1,6 @@
-// Alerts (runs in MAIN): asks Alertmanager which alerts are firing (monitoring/alerts.yml) and
+// Alerts (runs in MAIN): asks Alertmanager which alerts are firing (infra/monitoring/alerts.yml) and
 // passes the new and resolved ones to the window, where BMO says them. Only with monitoring on
-// (BMO_ALERTMANAGER_URL, set by docker/bmo.sh / bmo.ps1). BMO asks every 15 s instead of
+// (BMO_ALERTMANAGER_URL, set by infra/docker/bmo.sh / bmo.ps1). BMO asks every 15 s instead of
 // Alertmanager calling BMO (a webhook), so BMO never opens a port on the computer.
 const telemetry = require('./telemetry');
 
@@ -11,7 +11,7 @@ let told = new Map(); // fingerprint -> alert BMO has announced and that hasn't 
 let timer = null;
 let reachable = true;
 
-/** Alertmanager's alert -> what BMO needs (see the annotations in monitoring/alerts.yml). */
+/** Alertmanager's alert -> what BMO needs (see the annotations in infra/monitoring/alerts.yml). */
 function simplify(a) {
   return {
     id: a.fingerprint,

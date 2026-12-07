@@ -25,7 +25,7 @@ function findEdgeTts() {
   return null;
 }
 
-// Set by docker/bmo.sh / bmo.ps1: edge-tts lives in that container and writes the MP3 to stdout.
+// Set by infra/docker/bmo.sh / bmo.ps1: edge-tts lives in that container and writes the MP3 to stdout.
 const CONTAINER = process.env.BMO_VOICE_CONTAINER;
 const bin = CONTAINER ? 'docker' : findEdgeTts();
 let counter = 0;

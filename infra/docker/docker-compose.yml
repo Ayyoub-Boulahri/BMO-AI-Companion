@@ -1,5 +1,5 @@
 # BMO's background services. You normally don't run this directly:
-# docker/install.sh (or install.ps1) sets it up and docker/bmo.sh (or bmo.ps1) starts/stops it.
+# infra/docker/install.sh (or install.ps1) sets it up and infra/docker/bmo.sh (or bmo.ps1) starts/stops it.
 name: bmo
 
 # Optional monitoring stack (only with the "monitoring" profile), kept in its own folder.
@@ -28,7 +28,7 @@ services:
     container_name: bmo-voice
     init: true # so "docker compose stop" is instant
     volumes:
-      - ../src/main/features/voice:/app:ro
+      - ../../src/main/features/voice:/app:ro
       - whisper-cache:/home/bmo/.cache
 
 volumes:

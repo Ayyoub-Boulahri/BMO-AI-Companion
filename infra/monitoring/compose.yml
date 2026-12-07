@@ -1,5 +1,5 @@
-# BMO's optional monitoring stack, used by docker/docker-compose.yml (include) with the
-# "monitoring" profile: docker/bmo.sh start --monitoring, or docker/bmo.sh dashboard.
+# BMO's optional monitoring stack, used by infra/docker/docker-compose.yml (include) with the
+# "monitoring" profile: infra/docker/bmo.sh start --monitoring, or infra/docker/bmo.sh dashboard.
 #   BMO and the host -> OpenTelemetry Collector -> Prometheus (metrics) + Loki (logs) -> Grafana
 #   Prometheus alerts -> Alertmanager -> read by BMO, which says them out loud
 # Everything is bound to 127.0.0.1: Grafana on http://localhost:3030, Prometheus on :9095,

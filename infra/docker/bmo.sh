@@ -14,7 +14,7 @@
 set -uo pipefail
 
 DOCKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(dirname "$DOCKER_DIR")"
+ROOT="$(cd "$DOCKER_DIR/../.." && pwd)" # the project folder
 COMPOSE=(docker compose -f "$DOCKER_DIR/docker-compose.yml")
 PIDFILE="$DOCKER_DIR/.bmo.pid"
 LOG="$DOCKER_DIR/bmo.log"
@@ -76,8 +76,8 @@ sandbox_ok() {
 }
 
 start() {
-  [ -x "$ELECTRON" ] || { say "BMO isn't installed yet. Run docker/install.sh first."; exit 1; }
-  sandbox_ok || { say "BMO can't start until Electron's sandbox is set up: run docker/install.sh again."; exit 1; }
+  [ -x "$ELECTRON" ] || { say "BMO isn't installed yet. Run infra/docker/install.sh first."; exit 1; }
+  sandbox_ok || { say "BMO can't start until Electron's sandbox is set up: run infra/docker/install.sh again."; exit 1; }
   if running; then
     # Already running (maybe hidden in the tray): a second launch just shows the window.
     app_env; cd "$ROOT" && "$ELECTRON" . >/dev/null 2>&1

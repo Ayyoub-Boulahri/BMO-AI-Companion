@@ -23,7 +23,7 @@ param(
 $ErrorActionPreference = 'Continue'
 
 $DockerDir = $PSScriptRoot
-$Root = Split-Path $DockerDir -Parent
+$Root = Split-Path (Split-Path $DockerDir -Parent) -Parent  # the project folder
 $ComposeFile = Join-Path $DockerDir 'docker-compose.yml'
 $Voice = -not $NoVoice
 
