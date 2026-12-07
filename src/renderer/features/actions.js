@@ -12,7 +12,11 @@ import { NEEDS } from '../../shared/intents/index.js';
 
 // Tools with side effects the friend must have asked for in their own words (the model
 // sometimes adds music to a sad reply or locks the screen on "bye"). Chains of file tools are free.
-const ASKED_FOR = ['sing', 'play_music', 'set_timer', 'set_alarm', 'screenshot', 'volume', 'lock_screen', 'close_app'];
+// "[path from find_file]", "<path>", "path_from_create_folder", "{{copy.path}}"
+const PLACEHOLDER_RE = /^\s*[[<{].*[\]>}]\s*$|\b(path|result|output|value)[ _](from|of)[ _]|\b(from|of) (the )?(previous|earlier|last) (tool|call|step|result)/i;
+const ASKED_FOR = ['sing', 'play_music', 'set_timer', 'set_alarm', 'screenshot', 'volume', 'lock_screen', 'close_app', 'set_location'];
+// set_location changes the home city for good: only when the friend talks about where they live
+const TOOL_NEEDS = { ...NEEDS, set_location: /\b(live|living|lives|from|home|hometown|moved?|located|my (city|town|place))\b/i };
 
 /**
  * @param {{ face, sfx, bmoSays: (line: {emotion, text}) => Promise<void>,
@@ -74,10 +78,14 @@ export function createActions({ face, sfx, bmoSays, ask, turn, history, userName
   async function runTool(name, args, ctx) {
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
     args = args && typeof args === 'object' ? args : {};
-    console.info('[BMO] tool', name, args);
+    console.info('[BMO] tool', name, JSON.stringify(args));
     if (!Object.hasOwn(TOOL_RUN, name)) return { ok: false, error: `BMO has no tool called ${name}` };
-    if (ASKED_FOR.includes(name) && !NEEDS[name]?.test(ctx.userText || '')) {
-      return { ok: false, error: 'not done: your friend did not ask for this' };
+    // The model called several tools at once and guessed a value it only gets from an earlier
+    // result ("[path from find_file]"): not run, it calls again with the real value.
+    const guessed = Object.values(args).find((v) => typeof v === 'string' && PLACEHOLDER_RE.test(v));
+    if (guessed) return { ok: false, error: `not run: "${guessed}" is not a real value. Call this tool again with the real value from the earlier tool result` };
+    if (ASKED_FOR.includes(name) && !TOOL_NEEDS[name]?.test(ctx.userText || '')) {
+      return { ok: false, error: `not done: your friend did not ask for ${name}` + (name === 'set_location' ? ' (show_weather takes any city)' : '') };
     }
     try {
       return await TOOL_RUN[name](args, ctx);

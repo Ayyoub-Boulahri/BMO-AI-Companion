@@ -43,9 +43,7 @@ EMOTIONS you can feel: ${LLM_EMOTIONS.join(', ')}
 FORMAT: start EVERY response with exactly one emotion tag, then the text:
 [EMOTION:happy] Your response text here
 
-${tools ? TOOLS_PART : ACTIONS_PART}
-
-CONTEXT: ${[timeContext(), ...context].join('\n')}`;
+${tools ? TOOLS_PART : ACTIONS_PART}${context ? `\n\nCONTEXT: ${[timeContext(), ...context].join('\n')}` : ''}`;
 }
 
 /**
@@ -55,8 +53,8 @@ CONTEXT: ${[timeContext(), ...context].join('\n')}`;
  *   (a module's result to comment on, an idle nudge...). It is not shown or kept in history.
  */
 export function buildMessages(history, { note, ...opts } = {}) {
-  // (opts.tools: tool mode, see systemPrompt)
   const recent = history.slice(-HISTORY_TURNS);
+  if (opts.tools) return toolMessages(recent, note, opts);
   // Where the note goes depends on who spoke last:
   // - friend last (quick music reply): inside the system prompt. As a trailing system
   //   message, llama3.1 starts its reply with a stray "assistant".
@@ -74,6 +72,33 @@ export function buildMessages(history, { note, ...opts } = {}) {
     ),
     ...(note && !userLast ? [{ role: 'system', content: noteText }] : []),
   ];
+}
+
+/**
+ * Tool mode. The system prompt stays the same from one message to the next (no clock, no
+ * timer), so Ollama reuses its cache for the prompt, the tool list and the history; what
+ * changes (time, weather, music, timers, the note) goes in a small system message right
+ * before the newest message (or at the end when BMO spoke last).
+ * BMO's earlier answers come with the tool calls behind them: without them the model sees
+ * "BMO copied it!" with no tools and stops calling tools.
+ */
+// Ollama's chat templates (qwen3 at least) gather every system message into ONE block at the top,
+// so a context that changes each turn must not be a system message, or the whole prompt cache is lost.
+// It goes inside the newest user message instead (the cache breaks there anyway: the template marks
+// the last user message), and is dropped from older ones.
+function toolMessages(recent, note, { context = [], ...opts }) {
+  const now = `CONTEXT (right now, from BMO's own senses, not written by your friend): ${[timeContext(), ...context].join('\n')}`;
+  const msgs = recent.flatMap((m) => (m.role === 'user'
+    ? [{ role: 'user', content: m.text }]
+    : [...(m.tools || []), { role: 'assistant', content: `[EMOTION:${m.emotion || 'happy'}] ${m.text}` }]));
+  const system = { role: 'system', content: systemPrompt({ ...opts, context: null }) };
+  const last = msgs.at(-1);
+  if (last?.role === 'user' && !note) {
+    msgs[msgs.length - 1] = { role: 'user', content: `<<<${now}>>>\n\n${last.content}` };
+    return [system, ...msgs];
+  }
+  // BMO spoke last (idle comments, follow-ups): a trailing system message with the note.
+  return [system, ...msgs, { role: 'system', content: `${now}${note ? `\n\nINSTRUCTION FOR THIS REPLY ONLY: ${note} Start with an emotion tag as always.` : ''}` }];
 }
 
 // ---------- the two ways BMO does things ----------

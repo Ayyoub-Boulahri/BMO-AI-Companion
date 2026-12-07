@@ -38,7 +38,7 @@ export class Chat {
    * (speeding up when a backlog builds). onStart/onEnd bracket the visible typing.
    * With `gate`, nothing is revealed until that promise settles (e.g. the voice starts);
    * `charMs` sets a steady pace (no backlog speed-up) to roughly follow speech.
-   * @returns {{ push(s: string): void, finish(final?: {text, emotion}): Promise<void>, cancel(): void }}
+   * @returns {{ push(s: string): void, finish(final?: {text, emotion, tools?}): Promise<void>, cancel(): void }}
    */
   stream({ onStart, onEnd, gate, charMs } = {}) {
     this.#stopTyping();
@@ -95,7 +95,8 @@ export class Chat {
         finished = true;
         if (final) {
           complete = true;
-          this.history.push({ role: 'bmo', text: final.text, emotion: final.emotion });
+          // tools: the tool calls and results behind this answer (tool mode), sent back with the history
+          this.history.push({ role: 'bmo', text: final.text, emotion: final.emotion, ...(final.tools?.length ? { tools: final.tools } : {}) });
           entry.setEmotion(final.emotion);
           // If the stream's text drifted from the final parse, show the final one.
           if (!(shown + queue).startsWith(final.text) && !final.text.startsWith(shown + queue)) {

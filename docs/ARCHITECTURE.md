@@ -179,6 +179,19 @@ sequenceDiagram
   when the friend's own words ask for them (`NEEDS` in `src/shared/intents/check-action.js`), `lock_screen` and
   `close_app` run after the reply (closing still asks yes/no), and the honesty guard still catches
   "BMO deleted it!" when no tool ran.
+- **Guessed values**: when the model calls dependent tools all at once with placeholders (`"[path from find_file]"`),
+  `runTool()` refuses them (`PLACEHOLDER_RE`) and the model calls again with the real value.
+- **Self-checks** (once per answer, sent back as a user message marked as BMO's own check):
+  an answer after tools that claims something no tool did ("BMO opened it!" without `open`, `missingTools()` in
+  `src/shared/intents/honesty.js`) is held and sent back; a first answer that only promises a tool
+  ("Let me look that up...", `promiseAt()`) stops streaming after that sentence and the model is asked to call it.
+- **History**: BMO's answers keep their tool calls and short results (`tools` in `chat.history`), sent back in tool
+  mode. Without them qwen stops calling tools after a few turns and imitates the plain answers.
+- **Prompt cache**: Ollama templates (qwen3 at least) gather every system message into one block at the top, so the
+  system prompt stays the same in tool mode and the changing CONTEXT (time, weather, music, last file...) goes inside
+  the newest user message (`toolMessages()` in `prompt.js`). New turns: ~0.5 s of prompt reading instead of 2-5 s.
+  `num_ctx` is 12288 in tool mode (tool results take room).
+- `set_location` also needs the friend's words (where they live): qwen called it for "weather in Tokyo".
 - Other models (llama3.1, mistral, phi3) keep the tag path and its safety net. `BMO_TOOLS=0` forces tags,
   `BMO_TOOLS=1` forces tools. qwen3's thinking is turned off (`think: false`) for speed.
 

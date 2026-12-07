@@ -120,8 +120,8 @@ async function streamChat({ messages, tools, signal, onDelta }, run) {
       stream: true,
       keep_alive: '30m',
       // num_predict: room for full answers (steps, explanations); num_ctx: the long prompt + web pages fit
-      // (tool calls: a bit less random, so names and paths are copied exactly)
-      options: { temperature: tools ? 0.6 : 0.8, top_p: 0.9, num_predict: 700, num_ctx: 8192, repeat_penalty: 1.1 },
+      // (tool mode: a bit less random, so names and paths are copied exactly; more room for tool results)
+      options: { temperature: tools ? 0.6 : 0.8, top_p: 0.9, num_predict: 700, num_ctx: tools ? 12288 : 8192, repeat_penalty: 1.1 },
     }),
   });
   if (!res.ok) throw new Error(`Ollama /api/chat HTTP ${res.status}: ${await res.text()}`);
