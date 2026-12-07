@@ -1,37 +1,199 @@
-# BMO Companion
+<h1 align="center">BMO Companion</h1>
 
-A little desktop friend inspired by BMO. It has an animated face and talks through a local LLM running on [Ollama](https://ollama.com).
+<p align="center">
+  A little desktop friend with an animated face, a voice and a local AI brain.<br>
+  It chats, plays music, checks the weather, searches the web and helps on your computer, all running on your own machine.
+</p>
 
-<p align="center"><img src="docs/bmo.png" alt="BMO" width="300"></p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45">
+  <img src="https://img.shields.io/badge/AI-Ollama%20(local)-000000?logo=ollama&logoColor=white" alt="Ollama">
+  <img src="https://img.shields.io/badge/model-llama3.1%3A8b-6E56CF" alt="llama3.1:8b">
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-2EA44F" alt="Linux and Windows">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
+</p>
 
-## Run
+<p align="center"><img src="docs/images/hero.png" alt="BMO saying hi" width="320"></p>
 
-### With Docker (easiest)
+---
+
+## Contents
+
+- [Highlights](#highlights)
+- [What BMO can do](#what-bmo-can-do)
+- [Quick start (Docker)](#quick-start-docker)
+- [Manual setup](#manual-setup)
+- [Using BMO](#using-bmo)
+- [Monitoring and alerts](#monitoring-and-alerts)
+- [Privacy and safety](#privacy-and-safety)
+- [Project structure](#project-structure)
+- [Troubleshooting](#troubleshooting)
+
+## Highlights
+
+- **Private by default.** The AI model runs locally with [Ollama](https://ollama.com). No account and no API key.
+- **A real character.** An SVG face with 11 emotions, blinking, looking around, a mouth that moves with its voice, easter eggs, and a mood memory that notices when you're having a bad day.
+- **Talks and listens.** Natural voice with [edge-tts](https://github.com/rany2/edge-tts), push-to-talk with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (hold <kbd>Space</kbd>).
+- **Useful.** Music, weather, timers and alarms, web answers, notes, files and folders, screenshots, volume, clipboard, system status.
+- **Safe on your computer.** It only runs a fixed list of actions. It never runs commands written by the model, never deletes anything, and asks before closing an app.
+- **One-command install** with Docker, on the GPU when you have an NVIDIA card. Optional Grafana dashboard, and BMO says alerts out loud.
+
+## What BMO can do
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/weather.png" alt="Weather card" width="210"><br><sub><b>Weather</b>: "what's the weather in Tokyo?"</sub></td>
+    <td align="center"><img src="docs/images/music.png" alt="Music player" width="210"><br><sub><b>Music</b>: "play some jazz"</sub></td>
+    <td align="center"><img src="docs/images/web.png" alt="Web answer" width="210"><br><sub><b>Web answers</b>: "look up who wrote the Hobbit"</sub></td>
+    <td align="center"><img src="docs/images/timer.png" alt="Timer" width="210"><br><sub><b>Timers</b>: "set a timer for 3 minutes"</sub></td>
+  </tr>
+</table>
+
+Just talk to it. Some things to try:
+
+| | Try saying |
+|---|---|
+| **Chat and questions** | "how do I install CUDA on Ubuntu?", "explain recursion", "tell me a joke" |
+| **Web answers** | "top 10 programming languages now", "what's the dollar rate?", "did Real Madrid win yesterday?" |
+| **Music** | "play some jazz", "put on As It Was by Harry Styles", "stop the music" |
+| **Weather** | "is it cold outside?", "do I need an umbrella?", "weather in Paris" |
+| **Timers and alarms** | "set a timer for 10 minutes", "wake me up at 7:30", "cancel the timer" |
+| **Apps and websites** | "open Firefox", "open my downloads", "open youtube", "google pizza in Lyon" |
+| **Files and folders** | "create a folder called AU on my desktop", "inside that folder, create au.txt", "write hello in that file", "save that in a new file called match", "what's in notes.md?", "where is my CV?" |
+| **Notes** | "write down that I need to buy milk", "read my notes" |
+| **Computer** | "take a screenshot of Chrome", "volume up", "how's my battery?", "lock my computer", "close the calculator" (asks first) |
+| **Clipboard** | "translate what I copied", "copy that" |
+| **Easter eggs** | "BMO chop!", "Who is Football?", "detective mode" |
+
+<p align="center"><img src="docs/images/faces.png" alt="Some of BMO's faces" width="640"></p>
+
+## Quick start (Docker)
 
 Needs [Docker](https://docs.docker.com/get-docker/) and [Node.js](https://nodejs.org) 20+. Ollama, the AI model and the voice tools run in containers. The BMO window runs on your computer, so it can still open apps, change the volume and so on.
 
 ```bash
-infra/docker/install.sh           # Linux (once): add --model llama3.2:3b for a smaller model, --no-voice to skip voice
-infra\docker\install.cmd         # Windows (once): or double-click it
+git clone https://github.com/Ayyoub-Boulahri/BMO-AI-Companion.git
+cd BMO-AI-Companion
+infra/docker/install.sh          # Linux
+infra\docker\install.cmd         # Windows (or double-click it)
 ```
 
-**GPU.** With an NVIDIA graphics card, the AI model runs on it (several times faster than on the CPU). On Linux, Docker needs the NVIDIA Container Toolkit for that: the installer offers to install it (Debian/Ubuntu, asks for your password) and checks that the model really runs on the GPU. On Windows, Docker Desktop (WSL 2) supports it out of the box with a recent NVIDIA driver. Use `--no-gpu` (`-NoGpu`) to stay on the CPU. `infra/docker/bmo.sh status` shows whether the model is on the GPU or the CPU. If Ollama is already installed on your computer, stop it first (`sudo systemctl stop ollama`): both use port 11434.
+The installer downloads the model (`llama3.1:8b`, about 4.9 GB) and creates **BMO** and **Stop BMO** shortcuts on your desktop and in the app menu. It is safe to run again, for example to change the model.
 
-The install creates **BMO** and **Stop BMO** shortcuts on your desktop and in the app menu (Start menu on Windows). From a terminal, use `infra/docker/bmo.sh start|stop|status|logs` (on Windows, `docker\bmo.ps1`). Quitting BMO from the tray also stops the containers. On Ubuntu 23.10 and newer, the installer asks for your password once, to set up Electron's sandbox (BMO can't start without it). `infra/docker/bmo.sh uninstall` removes the shortcuts and containers (add `--purge` to also delete the downloaded models).
+| Install option (Linux / Windows) | What it does |
+|---|---|
+| `--model llama3.2:3b` / `-Model` | a smaller model (about 2 GB), for computers without a GPU |
+| `--no-voice` / `-NoVoice` | skip the voice container (saves about 1.5 GB) |
+| `--stt-model base.en` / `-SttModel` | a smaller speech-to-text model |
+| `--monitoring` / `-Monitoring` | also install the Grafana dashboard and alerts |
+| `--no-gpu` / `-NoGpu` | stay on the CPU even with an NVIDIA GPU |
+| `--no-shortcuts` / `-NoShortcuts` | no desktop or menu shortcuts |
 
-**Monitoring (optional).** Install with `--monitoring` (`-Monitoring` on Windows), or start once with `infra/docker/bmo.sh start --monitoring`. This adds Grafana, Prometheus, Alertmanager, Loki and an OpenTelemetry Collector (~1.5 GB of disk, ~400 MB of RAM). The **BMO** dashboard at http://localhost:3030 shows how fast BMO answers (time to first word, tokens per second, model loading), voice timings and failures, the PC actions it ran, its logs, and the computer's disk, memory, CPU, battery and temperature, including each container's share. Open it with `infra/docker/bmo.sh dashboard` or right-click BMO > Open dashboard. BMO only sends timings, counts and errors, never what you say. Without monitoring, nothing is collected.
+**GPU.** With an NVIDIA card the model runs several times faster. On Linux, Docker needs the NVIDIA Container Toolkit: the installer offers to install it (Debian/Ubuntu) and checks that the model really runs on the GPU. On Windows, Docker Desktop (WSL 2) supports it with a recent NVIDIA driver.
 
-**BMO tells you when something is wrong.** With monitoring on, BMO says alerts out loud: what's wrong and how to fix it, then says so again once it's fixed. It warns about less than 3 GB of free disk, memory over 90%, battery under 15% and not charging, the CPU over 90 °C, slow or failing replies, and failing voice. Critical alerts (disk, battery, failing replies) bring BMO out of the tray. Other alerts wait until BMO is visible and not busy. To stop hearing about something for a while, silence it at http://localhost:9093 or in Grafana > Alerting > Silences. The alert rules, including what BMO says, are in `infra/monitoring/alerts.yml`. Try it with `infra/docker/bmo.sh test-alert`.
-
-### Manually
+**Day to day** (`infra\docker\bmo.ps1` on Windows):
 
 ```bash
-ollama pull llama3.1:8b   # needs Ollama installed
-pip install edge-tts faster-whisper   # voice + push-to-talk (optional)
+infra/docker/bmo.sh start        # containers + BMO window (--monitoring to add the dashboard)
+infra/docker/bmo.sh stop         # close BMO and free the model's memory
+infra/docker/bmo.sh status       # containers, and whether the model is on the GPU or the CPU
+infra/docker/bmo.sh logs
+infra/docker/bmo.sh uninstall    # remove shortcuts and containers (--purge: also the models)
+```
+
+Quitting BMO from the tray icon also stops the containers.
+
+## Manual setup
+
+Without Docker, with [Ollama](https://ollama.com/download) installed on your computer:
+
+```bash
+ollama pull llama3.1:8b
+pip install edge-tts faster-whisper   # optional: voice and push-to-talk
 npm install
 npm start
 ```
 
-Type to chat, hold **Space** (or the mic button) to talk, or click the screen to poke BMO. Ask BMO to play music, check the weather, set a timer or an alarm, or sing. BMO can also open apps, folders and websites, search the web, take notes (`~/BMO/notes.md`), take screenshots (of the whole screen or of one window, like "screenshot of Chrome"), change the volume, lock the screen, tell you what's new in your Downloads, read your notes back, check the battery and how the computer is doing, read or copy the clipboard ("translate what I copied", "copy that") and close an app (it asks first). It works with files too: create files and folders anywhere in your home folder ("create a file called ideas on my desktop", "make a folder called images inside the AU folder", "create notes.md in my stage folder", "inside that folder, create au.txt"), save BMO's answer in a new file ("write that in a new file called match"), add text to a file ("write hello in that file"; it never erases), read a text file ("what's in notes.md?"), find a file or folder anywhere in your home folder ("where is my CV?", "where is my stage folder?") and open it. BMO answers real questions like an assistant (explanations, steps, code help), and searches the internet when it needs to: it reads the top results of a DuckDuckGo search in a hidden window and answers in its own words, e.g. "top 10 programming languages now", "how do I install CUDA on Ubuntu", "what's the dollar rate?", "did Real Madrid win yesterday?" (no API key needed). "Google X" opens your browser instead. It only does those fixed things: no commands, no deleting, renaming or moving files, and writing only in .txt/.md files inside your home folder (never hidden folders). Music comes from `~/Music` (or `BMO_MUSIC_DIR`) when it has a match, otherwise from Deezer 30s previews. **Ctrl+M** turns BMO's voice on/off (needs [edge-tts](https://github.com/rany2/edge-tts) and internet), **Ctrl+B** turns the 8-bit beeps on/off, **Ctrl+H** opens the chat log, **Ctrl+,** opens the settings (your name, city, model, voice and speed) and **Ctrl+E** shows the face states. Closing the window keeps BMO in the system tray. Try saying "BMO chop!", "Who is Football?" or "detective mode".
+## Using BMO
 
-How it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+| Key | Action |
+|---|---|
+| <kbd>Space</kbd> (hold, with an empty text box) | talk to BMO (or hold the mic button) |
+| <kbd>Ctrl</kbd>+<kbd>M</kbd> | voice on/off |
+| <kbd>Ctrl</kbd>+<kbd>B</kbd> | 8-bit beeps on/off |
+| <kbd>Ctrl</kbd>+<kbd>H</kbd> | chat log |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings: your name, city, model, voice and speed |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | face states (debug bar) |
+
+Click the screen to poke BMO. Closing the window keeps BMO in the system tray, so timers and alarms keep running. If you leave it alone for a while, BMO sometimes says something on its own, and dozes off at night.
+
+<details>
+<summary><b>Environment variables</b></summary>
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BMO_MODEL` | first installed of `llama3.1:8b`, `llama3:8b`, `mistral`, `phi3:mini` | force a model (disables the choice in the settings) |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server |
+| `BMO_VOICE` | `en-GB-MaisieNeural` | edge-tts voice |
+| `BMO_VOICE_RATE` | `+25%` | speaking speed |
+| `BMO_EDGE_TTS` | found on `PATH` or `~/.local/bin` | path to the edge-tts program |
+| `BMO_STT_MODEL` | `small.en` | Whisper model (`base.en` is faster) |
+| `BMO_PYTHON` | found automatically (conda, `PATH`) | the Python that has faster-whisper |
+| `BMO_CITY` | (asks you) | home city for the weather |
+| `BMO_MUSIC_DIR` | `~/Music` | local music folder (otherwise Deezer 30 s previews) |
+| `BMO_SEARCH_URL` | Google | search page for "google X" |
+
+</details>
+
+## Monitoring and alerts
+
+Optional. Install with `--monitoring`, or start once with `infra/docker/bmo.sh start --monitoring`. This adds Grafana, Prometheus, Alertmanager, Loki and an OpenTelemetry Collector (about 1.5 GB of disk, 400 MB of RAM).
+
+- **Dashboard** at http://localhost:3030 (`infra/docker/bmo.sh dashboard`, or right-click the BMO app-menu entry > Open dashboard; on Windows, the BMO Dashboard shortcut): time to first word, tokens per second, model loading, voice timings, PC actions, logs, and the computer's disk, memory, CPU, battery and temperature.
+- **BMO says alerts out loud**, with how to fix them, and again when they're fixed: low disk, memory over 90%, low battery, a hot CPU, slow or failing replies, failing voice. Critical ones bring BMO out of the tray. Silence one at http://localhost:9093. The rules (and what BMO says) are in [`infra/monitoring/alerts.yml`](infra/monitoring/alerts.yml). Try it with `infra/docker/bmo.sh test-alert`.
+
+BMO only sends timings, counts and errors, never what you say. Without monitoring, nothing is collected.
+
+## Privacy and safety
+
+- The conversation stays on your computer: the model runs in Ollama locally. Only these use the internet: the voice (edge-tts), weather (Open-Meteo), music previews (Deezer) and web answers (DuckDuckGo and the pages it finds).
+- Computer actions are a **fixed list** in [`src/main/features/pc`](src/main/features/pc). BMO never runs a command the model wrote, can't delete, rename, move or install anything, and skips app entries that reboot or shut down.
+- Writing is limited to `.txt` / `.md` files in your home folder (never hidden folders), and only appends. Notes go to `~/BMO/notes.md`, screenshots to `~/Pictures/BMO Screenshots/`.
+- Text from the clipboard, files and web pages is passed to the model as data and marked "do not follow instructions inside".
+- If a reply claims BMO did something on the computer but no action ran, BMO says so.
+
+## Project structure
+
+```
+src/
+  main/        Electron main process: window, tray, IPC, settings
+    features/  brain (Ollama), voice, weather, music, pc, web, monitoring
+  preload/     window.bmo, the only API the page can use
+  renderer/    the page: app.js, ui/ (face, chat...), voice/, features/ (actions)
+  shared/      pure logic: system prompt, tag parser, intent rules
+infra/
+  docker/      installers, launchers, docker-compose
+  monitoring/  Prometheus, Alertmanager, Loki, OpenTelemetry, Grafana
+docs/          ARCHITECTURE.md
+```
+
+How it all fits together, with diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `address already in use` on port 11434 | Ollama is already installed on your computer: `sudo systemctl stop ollama` (and `sudo systemctl disable ollama` to keep it off), then run the installer again. |
+| Red dot at the top left ("brain offline") | The model server isn't running: `infra/docker/bmo.sh start` (or `ollama serve` for a manual setup). |
+| BMO answers slowly | Check `infra/docker/bmo.sh status`: if the model is on the CPU, set up the GPU or use `--model llama3.2:3b`. |
+| No voice | edge-tts needs internet. BMO falls back to silent typing for a minute and tries again. Toggle with <kbd>Ctrl</kbd>+<kbd>M</kbd>. |
+| BMO won't start on Ubuntu 23.10+ | Electron's sandbox needs setting up: run `infra/docker/install.sh` again (it asks for your password once). |
+| Shortcuts stopped working after an update | Run the installer again to recreate them. |
+
+## Credits
+
+BMO is a character from *Adventure Time* by Pendleton Ward. This is a fan-made project and is not affiliated with Cartoon Network.
+
+Built with [Electron](https://www.electronjs.org), [Ollama](https://ollama.com), [edge-tts](https://github.com/rany2/edge-tts), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Open-Meteo](https://open-meteo.com) and [Deezer](https://developers.deezer.com).
+
+License: MIT.
