@@ -1,15 +1,15 @@
 // Main controller: wires the face, chat and the LLM brain.
-import { Face, EMOTION_NAMES } from './face.js';
-import { Chat } from './chat.js';
-import { Voice } from './voice.js';
-import { Mic } from './mic.js';
-import { Sfx } from './sfx.js';
-import { createModules } from './modules.js';
-import { Mood } from './mood.js';
-import { createEggs } from './eggs.js';
-import { bootSequence } from './boot.js';
-import { createSettingsPanel } from './settings-panel.js';
-import { createAlerts } from './alerts.js';
+import { Face, EMOTION_NAMES } from './ui/face.js';
+import { Chat } from './ui/chat.js';
+import { Voice } from './voice/voice.js';
+import { Mic } from './voice/mic.js';
+import { Sfx } from './voice/sfx.js';
+import { createActions } from './features/actions.js';
+import { Mood } from './features/mood/mood.js';
+import { createEggs } from './features/eggs/eggs.js';
+import { bootSequence } from './ui/boot.js';
+import { createSettingsPanel } from './ui/settings-panel.js';
+import { createAlerts } from './features/alerts/alerts.js';
 import { buildMessages } from '../shared/brain/prompt.js';
 import { StreamParser } from '../shared/brain/parser.js';
 import { checkAction, nameFrom, isVagueLookup, claimsDone } from '../shared/intents/index.js';
@@ -272,7 +272,7 @@ const chat = new Chat({
   },
 });
 
-const modules = createModules({ face, sfx, bmoSays, ask, turn: () => turn, history: () => chat.history, userName: () => settings.name });
+const modules = createActions({ face, sfx, bmoSays, ask, turn: () => turn, history: () => chat.history, userName: () => settings.name });
 const eggs = createEggs({ face, sfx, bmoSays, ask, body: $('bmo'), screen: $('screen') });
 
 // ---------- idle: BMO talks first sometimes ----------
