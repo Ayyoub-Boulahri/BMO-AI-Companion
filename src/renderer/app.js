@@ -10,7 +10,9 @@ import { createEggs } from './eggs.js';
 import { bootSequence } from './boot.js';
 import { createSettingsPanel } from './settings-panel.js';
 import { createAlerts } from './alerts.js';
-import { buildMessages, StreamParser, checkAction, nameFrom, isVagueLookup, claimsDone } from '../llm/personality.js';
+import { buildMessages } from '../shared/brain/prompt.js';
+import { StreamParser } from '../shared/brain/parser.js';
+import { checkAction, nameFrom, isVagueLookup, claimsDone } from '../shared/intents/index.js';
 
 const $ = (id) => document.getElementById(id);
 

@@ -2,7 +2,7 @@
 // app.js routes the LLM's [ACTION:name:arg] tags here and adds context() to the prompt.
 import { Player } from './player.js';
 import { Timer, clock, parseSeconds } from './timer.js';
-import { THAT_TEXT_RE } from '../llm/personality.js';
+import { THAT_TEXT_RE } from '../shared/intents/index.js';
 
 const CITY_KEY = 'bmo.city';
 const WEATHER_REFRESH_MS = 15 * 60 * 1000;
