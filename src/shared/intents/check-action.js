@@ -12,7 +12,7 @@ import { WEB_Q_RE } from './web.js';
 // llama3.1:8b sometimes says "BMO stopped the music!" without the tag, or adds an
 // action nobody asked for. These checks look at what the friend actually said.
 // Actions with side effects that must match the request.
-const NEEDS = {
+export const NEEDS = {
   sing: /\bsing/i, // "play a song" is a music request, not a singing one
   // the model adds play_music to dramatic replies (detective mode) unasked
   play_music: /\b(play|put on|music|song|songs|tune|tunes|track|listen|playlist|blast|jazz|rock|pop|dance|radio)\b/i,

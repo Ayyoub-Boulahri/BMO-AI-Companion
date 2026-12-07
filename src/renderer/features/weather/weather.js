@@ -90,6 +90,33 @@ export function createWeather({ sfx, bmoSays, ask, turn }) {
     return 'BMO does not know which city your friend lives in. If they ask about the weather, ask them which city they live in.';
   }
 
+  // Tool calling (see actions.js runTool): the facts go back to the model, which answers once.
+  const tools = {
+    async show_weather({ city }) {
+      const place = String(city || '').trim();
+      const home = !place || sameCity(place, homeCity) || /^(here|home|my city)$/i.test(place);
+      if (home && !homeCity) return { ok: false, error: 'BMO does not know which city the friend lives in: ask them' };
+      let w;
+      try {
+        w = await window.bmo.weather.get(home ? homeCity : place);
+      } catch (err) {
+        return { ok: false, error: /not found/.test(err.message) ? `there is no place called ${place} on the map` : 'the weather service is not answering' };
+      }
+      showCard(w);
+      if (home) weatherNow = w;
+      return { ok: true, place: w.country ? `${w.place}, ${w.country}` : w.place, weather: wxLine(w) };
+    },
+    async set_location({ city }) {
+      try {
+        const w = await setHome(String(city || ''));
+        showCard(w);
+        return { ok: true, home: homeCity, weather: wxLine(w) };
+      } catch {
+        return { ok: false, error: `there is no place called ${city} on the map` };
+      }
+    },
+  };
+
   refresh();
   setInterval(refresh, WEATHER_REFRESH_MS);
   if (!homeCity) {
@@ -100,6 +127,7 @@ export function createWeather({ sfx, bmoSays, ask, turn }) {
     show,
     setLocation,
     context,
+    tools,
     /** Home city from the settings panel. -> weather there; throws if the city is not found. */
     async setHome(city) {
       const w = await setHome(city);

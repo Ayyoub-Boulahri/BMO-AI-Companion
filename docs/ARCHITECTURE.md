@@ -141,9 +141,50 @@ sequenceDiagram
   Note over A: [ACTION:x:value] tag → features/actions.js<br/>(music starts once BMO stops talking)
 ```
 
+## Tool calling (chains of actions)
+
+With a model that is good at tool calling (`qwen3:14b`, `qwen2.5:14b`, `qwen3:8b`...: picked first when installed),
+BMO does not write `[ACTION:...]` tags. It uses Ollama's **tools** API in a loop, so one request can chain several actions:
+
+```mermaid
+sequenceDiagram
+  actor U as You
+  participant A as app.js askTools()
+  participant O as Ollama (qwen3:14b)
+  participant T as features/actions.js runTool()
+  U->>A: "find my CV, copy it to a new folder called Applications and open it"
+  A->>O: messages + 27 tool definitions (src/shared/brain/tools.js)
+  O-->>A: tool_calls: find_file(cv)
+  A->>T: find_file → { ok, matches: [{ path: ~/Documents/jobs/cv.pdf }] }
+  A->>O: + tool result
+  O-->>A: tool_calls: create_folder(Applications)
+  A->>T: → { ok, path: ~/Desktop/Applications }
+  O-->>A: tool_calls: copy_file(cv.pdf path, Applications path)
+  A->>T: → { ok, path: ~/Desktop/Applications/cv.pdf }
+  O-->>A: tool_calls: open(copy path)
+  A->>T: → { ok }
+  O-->>A: "[EMOTION:proud] Done! BMO copied your CV into Applications and opened it."
+  A->>U: face, bubble, voice
+```
+
+- **Tools** (`src/shared/brain/tools.js`): the same actions as the tags plus `copy_file`, as JSON-schema functions,
+  and `TOOL_GUIDE` (replaces the tag list in the system prompt). Each renderer feature exposes a `tools` object
+  whose functions return results for the model (`{ ok: true, path, ... }` or `{ ok: false, error }`) instead of
+  speaking errors itself; `actions.js` `runTool()` routes them. Look actions (web, files, notes, status, clipboard)
+  return their facts.
+- **Loop** (`askTools()` in `app.js`): at most 6 tool rounds, then BMO must answer. Text the model writes along the way
+  streams to the bubble and the voice as one line. A new message stops the loop between tools.
+- **Safety stays**: only the tools on the list exist (an unknown name returns an error), the main process still
+  checks every path and file type, risky tools (music, timers, alarms, screenshot, volume, lock, close, sing) only run
+  when the friend's own words ask for them (`NEEDS` in `src/shared/intents/check-action.js`), `lock_screen` and
+  `close_app` run after the reply (closing still asks yes/no), and the honesty guard still catches
+  "BMO deleted it!" when no tool ran.
+- Other models (llama3.1, mistral, phi3) keep the tag path and its safety net. `BMO_TOOLS=0` forces tags,
+  `BMO_TOOLS=1` forces tools. qwen3's thinking is turned off (`think: false`) for speed.
+
 ## Actions
 
-The LLM ends a reply with an action tag when you ask BMO to do something.
+Without tool calling, the LLM ends a reply with an action tag when you ask BMO to do something.
 `checkAction()` double-checks it against what you actually said, then `src/renderer/features/actions.js` runs it.
 
 | Tag | What happens |

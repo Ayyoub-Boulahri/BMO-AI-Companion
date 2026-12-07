@@ -96,7 +96,28 @@ export function createAlarms({ face, sfx, bmoSays, turn, onRing = () => {} }) {
     bmoSays({ emotion: 'confused', text: 'BMO did not understand what time the alarm should ring.' });
   }
 
+  // Tool calling (see actions.js runTool)
+  const tools = {
+    set_timer({ seconds }) {
+      const secs = Math.round(Number(seconds)) || parseSeconds(String(seconds || ''));
+      if (!secs || secs < 1 || secs > 24 * 3600) return { ok: false, error: 'the duration is not between 1 second and 24 hours' };
+      timer.startTimer(secs);
+      return { ok: true, timer: timer.describe() };
+    },
+    set_alarm({ time }) {
+      if (!timer.startAlarm(String(time || ''))) return { ok: false, error: 'the time must be HH:MM on the 24-hour clock' };
+      return { ok: true, alarm: timer.describe() };
+    },
+    stop_timer() {
+      const was = timer.active;
+      stopRinging();
+      timer.clear();
+      return { ok: true, cancelled: was ? 'the timer or alarm' : 'nothing was running' };
+    },
+  };
+
   return {
+    tools,
     timer,
     setTimer,
     setAlarm,

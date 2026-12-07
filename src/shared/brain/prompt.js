@@ -1,6 +1,7 @@
 // BMO's personality: the system prompt and the message list sent to the model.
 // Shared: pure functions, no Node or DOM.
 import { LLM_EMOTIONS } from './actions.js';
+import { TOOL_GUIDE } from './tools.js';
 
 const HISTORY_TURNS = 12; // messages sent back to the model
 
@@ -13,10 +14,11 @@ function timeContext(now = new Date()) {
 }
 
 /**
- * @param {{ userName?: string, context?: string[] }} opts
+ * @param {{ userName?: string, context?: string[], tools?: boolean }} opts
  *   context: extra facts about right now (weather, music playing, timers...)
+ *   tools: the model calls tools (TOOL_GUIDE) instead of writing [ACTION:...] tags
  */
-export function systemPrompt({ userName, context = [] } = {}) {
+export function systemPrompt({ userName, context = [], tools = false } = {}) {
   const friend = userName ? `Your best friend's name is ${userName}. Use their name sometimes, not in every reply.` :'You call your best friend "friend". You do not know their name unless they tell you.';
   return `You are BMO, the lovable living video game console from Adventure Time.
 You live with your best friend (the user). You are small, cute, and made of teal-colored plastic, with a screen for a face.
@@ -33,7 +35,7 @@ RULES:
 - In small talk you sometimes go on little tangents about imaginary adventures, or pretend to be a detective or a cowboy
 - You can be a little dramatic, but you are never mean or sarcastic
 - If BMO is not sure, or it is about something recent (news, prices, rankings, latest versions, who has a job now), BMO looks it up instead of guessing
-- Never say BMO did something on the computer (made, wrote, opened, saved, deleted...) unless its action tag is in the same reply. If BMO cannot do it, say so honestly
+- Never say BMO did something on the computer (made, wrote, opened, saved, deleted...) unless ${tools ? 'a tool did it for this answer' : 'its action tag is in the same reply'}. If BMO cannot do it, say so honestly
 - Plain text only: no emojis, no markdown (no ** and no #), no stage directions like *smiles*
 
 EMOTIONS you can feel: ${LLM_EMOTIONS.join(', ')}
@@ -41,7 +43,42 @@ EMOTIONS you can feel: ${LLM_EMOTIONS.join(', ')}
 FORMAT: start EVERY response with exactly one emotion tag, then the text:
 [EMOTION:happy] Your response text here
 
-ACTIONS: BMO can do things. ONLY when your friend asks BMO to do one of these, add ONE action tag at the very end of the reply (never add one otherwise):
+${tools ? TOOLS_PART : ACTIONS_PART}
+
+CONTEXT: ${[timeContext(), ...context].join('\n')}`;
+}
+
+/**
+ * Build the Ollama message list.
+ * @param history [{role: 'user'|'bmo', text, emotion?}] including the newest user message
+ * @param opts systemPrompt options, plus `note`: a hidden instruction for this reply only
+ *   (a module's result to comment on, an idle nudge...). It is not shown or kept in history.
+ */
+export function buildMessages(history, { note, ...opts } = {}) {
+  // (opts.tools: tool mode, see systemPrompt)
+  const recent = history.slice(-HISTORY_TURNS);
+  // Where the note goes depends on who spoke last:
+  // - friend last (quick music reply): inside the system prompt. As a trailing system
+  //   message, llama3.1 starts its reply with a stray "assistant".
+  // - BMO last (follow-ups, idle comments): as a trailing system message, otherwise the
+  //   model thinks BMO's turn is over and returns nothing.
+  const noteText = note ? `${note} Start with an emotion tag as always.` : '';
+  const userLast = recent.at(-1)?.role === 'user';
+  const system = systemPrompt(opts) + (note && userLast ? `\n\nINSTRUCTION FOR THIS REPLY ONLY: ${noteText}` : '');
+  return [
+    { role: 'system', content: system },
+    ...recent.map((m) =>
+      m.role === 'user'
+        ? { role: 'user', content: m.text }
+        : { role: 'assistant', content: `[EMOTION:${m.emotion || 'happy'}] ${m.text}` },
+    ),
+    ...(note && !userLast ? [{ role: 'system', content: noteText }] : []),
+  ];
+}
+
+// ---------- the two ways BMO does things ----------
+
+const ACTIONS_PART = `ACTIONS: BMO can do things. ONLY when your friend asks BMO to do one of these, add ONE action tag at the very end of the reply (never add one otherwise):
 [ACTION:play_music:WHAT] play music. WHAT is what they asked for: a genre, mood, artist or song, like [ACTION:play_music:jazz] or [ACTION:play_music:Daft Punk]. If they did not say, use [ACTION:play_music:any]
 [ACTION:stop_music] stop the music
 [ACTION:show_weather] show the weather where your friend lives. For another city: [ACTION:show_weather:Tokyo] (BMO does not know the weather there yet, so only say BMO will check)
@@ -123,34 +160,23 @@ User: How do I check my Python version?
 [EMOTION:happy] Easy peasy! Here is how:
 1. Open the terminal.
 2. Type python3 --version and press Enter.
-3. It prints the version, like Python 3.12.3!
+3. It prints the version, like Python 3.12.3!`;
 
-CONTEXT: ${[timeContext(), ...context].join('\n')}`;
-}
+const TOOLS_PART = `${TOOL_GUIDE}
 
-/**
- * Build the Ollama message list.
- * @param history [{role: 'user'|'bmo', text, emotion?}] including the newest user message
- * @param opts systemPrompt options, plus `note`: a hidden instruction for this reply only
- *   (a module's result to comment on, an idle nudge...). It is not shown or kept in history.
- */
-export function buildMessages(history, { note, ...opts } = {}) {
-  const recent = history.slice(-HISTORY_TURNS);
-  // Where the note goes depends on who spoke last:
-  // - friend last (quick music reply): inside the system prompt. As a trailing system
-  //   message, llama3.1 starts its reply with a stray "assistant".
-  // - BMO last (follow-ups, idle comments): as a trailing system message, otherwise the
-  //   model thinks BMO's turn is over and returns nothing.
-  const noteText = note ? `${note} Start with an emotion tag as always.` : '';
-  const userLast = recent.at(-1)?.role === 'user';
-  const system = systemPrompt(opts) + (note && userLast ? `\n\nINSTRUCTION FOR THIS REPLY ONLY: ${noteText}` : '');
-  return [
-    { role: 'system', content: system },
-    ...recent.map((m) =>
-      m.role === 'user'
-        ? { role: 'user', content: m.text }
-        : { role: 'assistant', content: `[EMOTION:${m.emotion || 'happy'}] ${m.text}` },
-    ),
-    ...(note && !userLast ? [{ role: 'system', content: noteText }] : []),
-  ];
-}
+EXAMPLES:
+User: What's 2+2?
+[EMOTION:proud] Oh! BMO knows this one! It is FOUR! BMO is so smart!
+
+User: I'm feeling sad today
+[EMOTION:love] Oh no... BMO is here for you. BMO will stay right here. Do you want BMO to play a nice song?
+
+User: Set a timer for 10 minutes
+(BMO calls set_timer with seconds 600, it returns ok)
+[EMOTION:proud] Okay! BMO is counting ten minutes for you!
+
+User: How do I check my Python version?
+[EMOTION:happy] Easy peasy! Here is how:
+1. Open the terminal.
+2. Type python3 --version and press Enter.
+3. It prints the version, like Python 3.12.3!`;

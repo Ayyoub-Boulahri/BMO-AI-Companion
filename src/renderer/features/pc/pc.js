@@ -5,8 +5,8 @@ const $ = (id) => document.getElementById(id);
 
 /** @param {{ face, sfx, bmoSays, turn, card, confirm, files, lastAnswer: () => string }} ctx */
 export function createPc({ face, sfx, bmoSays, turn, card, confirm, files, lastAnswer }) {
-  /** open / search_web / take_note / volume; on failure BMO says why once it has finished talking. */
-  async function action(name, arg, t, finished) {
+  /** open / search_web / take_note / volume -> pc result (a card when it worked). */
+  async function perform(name, arg) {
     const call = {
       open: () => window.bmo.pc.open(files.openArg(arg)),
       search_web: () => window.bmo.pc.search(arg),
@@ -18,8 +18,15 @@ export function createPc({ face, sfx, bmoSays, turn, card, confirm, files, lastA
     if (res.ok) {
       files.remember(res);
       const titles = { app: 'Opened', folder: 'Opened folder', url: 'Opened', search: 'Searching', note: 'Note saved', volume: 'Volume', file: 'Opened file' };
-      return card({ kind: res.kind, title: titles[res.kind] || 'Done', label: res.label, file: res.kind === 'note' ? res.path : null });
+      card({ kind: res.kind, title: titles[res.kind] || 'Done', label: res.label, file: res.kind === 'note' ? res.path : null });
     }
+    return res;
+  }
+
+  /** open / search_web / take_note / volume; on failure BMO says why once it has finished talking. */
+  async function action(name, arg, t, finished) {
+    const res = await perform(name, arg);
+    if (res.ok) return;
     await finished;
     if (t !== turn()) return;
     sfx.play('error');
@@ -32,23 +39,30 @@ export function createPc({ face, sfx, bmoSays, turn, card, confirm, files, lastA
     return bmoSays(lines[name]);
   }
 
-  /** @param target '' for the whole screen, or an app / window title for one window */
-  async function screenshot(target, t, finished) {
-    await finished; // "say cheese" first
-    if (t !== turn()) return;
+  /** Takes it (flash + shutter + card when it worked) -> pc result */
+  async function capture(target) {
     const res = await window.bmo.pc.screenshot(target).catch((err) => ({ ok: false, error: err.message }));
-    if (!res.ok) {
-      sfx.play('error');
-      if (res.notFound) return bmoSays({ emotion: 'confused', text: `BMO looked for the ${target} window, but it is not open. Can you open it first?` });
-      if (res.minimized || /minimized/.test(res.error)) return bmoSays({ emotion: 'confused', text: `The ${target || 'screen'} is hiding! BMO cannot take a picture of a minimized window.` });
-      return bmoSays({ emotion: 'sad', text: 'BMO tried to take a picture, but the screen was too shy.' });
-    }
+    if (!res.ok) return res;
     sfx.play('shutter');
     const flash = $('flash');
     flash.hidden = false;
     setTimeout(() => { flash.hidden = true; }, 450);
     face.setEmotion('proud');
     card({ kind: 'screenshot', title: 'Screenshot saved', label: res.label, file: res.path });
+    return res;
+  }
+
+  /** @param target '' for the whole screen, or an app / window title for one window */
+  async function screenshot(target, t, finished) {
+    await finished; // "say cheese" first
+    if (t !== turn()) return;
+    const res = await capture(target);
+    if (!res.ok) {
+      sfx.play('error');
+      if (res.notFound) return bmoSays({ emotion: 'confused', text: `BMO looked for the ${target} window, but it is not open. Can you open it first?` });
+      if (res.minimized || /minimized/.test(res.error)) return bmoSays({ emotion: 'confused', text: `The ${target || 'screen'} is hiding! BMO cannot take a picture of a minimized window.` });
+      return bmoSays({ emotion: 'sad', text: 'BMO tried to take a picture, but the screen was too shy.' });
+    }
   }
 
   async function lock(t, finished) {
@@ -133,7 +147,34 @@ export function createPc({ face, sfx, bmoSays, turn, card, confirm, files, lastA
     },
   };
 
-  return { action, screenshot, lock, closeApp, copy, looks };
+  // Tool calling (see actions.js runTool). Lock and close happen after the reply
+  // (BMO says goodbye first; closing asks "yes or no" first), through ctx.later.
+  const result = (res) => (res.ok ? { ok: true, done: res.label || 'done', ...(res.path ? { path: res.path } : {}) }
+    : { ok: false, error: res.notFound ? 'that window is not open' : res.error || 'it did not work' });
+  const tools = {
+    open: async ({ target }) => result(await perform('open', files.openArg(String(target || '')))),
+    search_web: async ({ query }) => result(await perform('search_web', String(query || ''))),
+    take_note: async ({ text }) => result(await perform('take_note', String(text || ''))),
+    volume: async ({ level }) => result(await perform('volume', String(level ?? ''))),
+    screenshot: async ({ window: target }) => result(await capture(String(target || ''))),
+    async clipboard_copy({ text }) {
+      const what = String(text || '') || lastAnswer();
+      if (!what) return { ok: false, error: 'nothing to copy yet' };
+      const res = await window.bmo.pc.clipboardWrite(what).catch((err) => ({ ok: false, error: err.message }));
+      if (res.ok) card({ kind: 'clipboard', title: 'Copied', label: res.label });
+      return result(res);
+    },
+    lock_screen(_args, ctx) {
+      ctx.later.push({ name: 'lock_screen', arg: '' });
+      return { ok: true, note: 'the computer locks right after BMO says goodbye in this reply' };
+    },
+    close_app({ app }, ctx) {
+      ctx.later.push({ name: 'close_app', arg: String(app || '') });
+      return { ok: true, note: `right after this reply BMO asks the friend "close ${app}?" with yes/no buttons. It is NOT closed yet: say BMO will ask` };
+    },
+  };
+
+  return { action, screenshot, lock, closeApp, copy, looks, tools };
 }
 
 /** "2026-12-03 15:56" -> "today at 15:56" / "yesterday" / "on Dec 3" */

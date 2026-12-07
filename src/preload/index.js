@@ -18,16 +18,17 @@ contextBridge.exposeInMainWorld('bmo', {
      * Streaming chat with the local LLM.
      * @param messages [{role, content}]
      * @param onDelta  called with each text chunk
-     * @returns {{ done: Promise<string>, abort: () => void }}
+     * @param opts     { tools }: Ollama tool definitions; then done resolves { content, toolCalls }
+     * @returns {{ done: Promise<string | {content, toolCalls}>, abort: () => void }}
      */
-    chat(messages, onDelta) {
+    chat(messages, onDelta, { tools } = {}) {
       const id = `${Date.now()}-${nextId++}`;
       const listener = (_e, msg) => {
         if (msg.id === id) onDelta?.(msg.delta);
       };
       ipcRenderer.on('llm:delta', listener);
       const done = ipcRenderer
-        .invoke('llm:chat', { id, messages })
+        .invoke('llm:chat', { id, messages, tools })
         .finally(() => ipcRenderer.removeListener('llm:delta', listener));
       return { done, abort: () => ipcRenderer.send('llm:abort', id) };
     },
@@ -77,6 +78,8 @@ contextBridge.exposeInMainWorld('bmo', {
     /** really=false: just count the app's windows (for the confirmation); true: close them */
     close: (name, really) => ipcRenderer.invoke('pc:close', name, really),
     create: (type, where, name, text) => ipcRenderer.invoke('pc:create', type, where, name, text),
+    /** a copy of a file (name or full path) in a folder (name, "desktop" or full path); never overwrites */
+    copy: (name, where) => ipcRenderer.invoke('pc:copy', name, where),
     find: (query) => ipcRenderer.invoke('pc:find', query),
     /** name: a file name ("ayyoub.txt") or a full path BMO got from find/create */
     read: (name) => ipcRenderer.invoke('pc:read', name),

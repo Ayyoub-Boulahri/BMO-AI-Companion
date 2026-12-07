@@ -35,6 +35,16 @@ export function createFiles({ sfx, bmoSays, turn, card, userName, lastAnswer }) 
   const openArg = (arg) => (/\bfolder\b/i.test(arg) && PRONOUN_FOLDER_RE.test(arg.trim()) && lastFolder ? lastFolder.path
     : PRONOUN_FILE_RE.test(arg.trim()) && lastFile ? lastFile.path : arg);
 
+  /** Makes the file or folder (cards + "that file" memory). -> pc result */
+  async function make(type, where, fname, text = '') {
+    const res = await window.bmo.pc.create(type, where, fname, text).catch((err) => ({ ok: false, error: err.message }));
+    if (res.ok) {
+      remember(res);
+      card({ kind: res.kind, title: res.kind === 'file' ? 'File created' : 'Folder created', label: res.label, file: res.path });
+    }
+    return res;
+  }
+
   /** create_file / create_folder: arg is 'where|name|text'. */
   async function create(name, arg, t, finished) {
     if (!arg) return;
@@ -42,12 +52,8 @@ export function createFiles({ sfx, bmoSays, turn, card, userName, lastAnswer }) 
     const text = THAT_TEXT_RE.test(rawText.trim()) ? lastAnswer() : rawText; // "write that in a new file" = BMO's last answer
     const where = folderArg(rawWhere);
     const fname = named(rawName);
-    const type = name === 'create_file' ? 'file' : 'folder';
-    const res = await window.bmo.pc.create(type, where, fname, text).catch((err) => ({ ok: false, error: err.message }));
-    if (res.ok) {
-      remember(res);
-      return card({ kind: res.kind, title: res.kind === 'file' ? 'File created' : 'Folder created', label: res.label, file: res.path });
-    }
+    const res = await make(name === 'create_file' ? 'file' : 'folder', where, fname, text);
+    if (res.ok) return;
     await finished;
     if (t !== turn()) return;
     sfx.play('error');
@@ -63,6 +69,15 @@ export function createFiles({ sfx, bmoSays, turn, card, userName, lastAnswer }) 
     return bmoSays({ emotion: 'sad', text: lines[res.error] || 'Oh no, BMO could not make it!' });
   }
 
+  async function writeNow(name, text) {
+    const res = await window.bmo.pc.write(name, text).catch((err) => ({ ok: false, error: err.message }));
+    if (res.ok) {
+      remember(res);
+      card({ kind: 'file', title: res.created ? 'File created' : 'Written in file', label: res.label, file: res.path });
+    }
+    return res;
+  }
+
   /** write_file: arg is 'file|text'. Adds the text at the end of the file (a new file on the Desktop if none). */
   async function write(arg, t, finished) {
     const cut = arg.indexOf('|');
@@ -74,11 +89,8 @@ export function createFiles({ sfx, bmoSays, turn, card, userName, lastAnswer }) 
       if (t !== turn()) return;
       return bmoSays({ emotion: 'confused', text: 'Which file should BMO write in? Tell BMO its name, like notes.txt.' });
     }
-    const res = await window.bmo.pc.write(name, text).catch((err) => ({ ok: false, error: err.message }));
-    if (res.ok) {
-      remember(res);
-      return card({ kind: 'file', title: res.created ? 'File created' : 'Written in file', label: res.label, file: res.path });
-    }
+    const res = await writeNow(name, text);
+    if (res.ok) return;
     await finished;
     if (t !== turn()) return;
     sfx.play('error');
@@ -149,5 +161,45 @@ export function createFiles({ sfx, bmoSays, turn, card, userName, lastAnswer }) 
     return c;
   }
 
-  return { create, write, looks, remember, openArg, context };
+  // Tool calling (see actions.js runTool): results with full paths, so the model can chain
+  // (find_file -> copy_file -> open). "that file" / "that folder" still mean the last ones.
+  const result = (res, extra = {}) => (res.ok
+    ? { ok: true, path: res.path, where: res.label, ...extra }
+    : { ok: false, error: res.error || 'it did not work' });
+  const textOf = (text) => (THAT_TEXT_RE.test(String(text || '').trim()) ? lastAnswer() : String(text || ''));
+  const tools = {
+    async create_folder({ name, where }) {
+      return result(await make('folder', folderArg(where), named(name)));
+    },
+    async create_file({ name, where, text }) {
+      return result(await make('file', folderArg(where), named(name), textOf(text)));
+    },
+    async write_file({ file, text }) {
+      const res = await writeNow(named(fileArg(file)), textOf(text));
+      return result(res, res.ok ? { created: !!res.created } : {});
+    },
+    async copy_file({ file, to }) {
+      const res = await window.bmo.pc.copy(fileArg(file), folderArg(to)).catch((err) => ({ ok: false, error: err.message }));
+      if (res.ok) {
+        remember(res);
+        card({ kind: 'file', title: 'Copied', label: res.label, file: res.path });
+      }
+      return result(res, res.ok ? { copiedFrom: res.from } : {});
+    },
+    async find_file({ query }) {
+      const res = await window.bmo.pc.find(String(query || ''));
+      if (!res.ok) {
+        card({ kind: 'find', title: 'Find file', label: `no "${query}"`, bad: true });
+        return { ok: false, error: `nothing called "${query}" in the home folder` };
+      }
+      remember({ ok: true, path: res.files[0].path, dir: res.files[0].dir });
+      card({ kind: 'find', title: res.files.length > 1 ? `Found ${res.files.length}` : 'Found it', label: res.label, file: res.path });
+      return {
+        ok: true,
+        matches: res.files.map((f) => ({ name: f.name, path: f.path, folder: f.where, isFolder: !!f.dir, changed: f.when })),
+      };
+    },
+  };
+
+  return { create, write, looks, remember, openArg, context, tools };
 }

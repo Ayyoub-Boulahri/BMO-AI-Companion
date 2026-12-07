@@ -6,10 +6,35 @@ const telemetry = require('../monitoring/telemetry');
 
 const BASE = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
 
-// First installed model from this list wins, unless BMO_MODEL is set.
-const PREFERRED = ['llama3.1:8b', 'llama3:8b', 'mistral:latest', 'mistral', 'phi3:mini', 'phi3:latest'];
+// First installed model from this list wins, unless BMO_MODEL is set. Models that are good at
+// tool calling come first: with them BMO chains real actions (see src/shared/brain/tools.js).
+const PREFERRED = ['qwen3:14b', 'qwen2.5:14b', 'qwen3:8b', 'qwen2.5:7b', 'llama3.1:8b', 'llama3:8b', 'mistral:latest', 'mistral', 'phi3:mini', 'phi3:latest'];
+// Models whose tool calling is too unreliable for chains: they keep the [ACTION:...] tags.
+const NO_TOOLS_RE = /^(llama3(\.\d)?|mistral|phi3)(:|$)/;
 
 let cachedModel = null;
+const capsCache = new Map(); // model -> ['completion', 'tools', 'thinking', ...]
+
+/** What the model can do, from /api/show (cached). */
+async function capabilities(model) {
+  if (capsCache.has(model)) return capsCache.get(model);
+  let caps = [];
+  try {
+    const res = await fetch(`${BASE}/api/show`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) caps = (await res.json()).capabilities || [];
+  } catch { /* older Ollama: no tools */ }
+  capsCache.set(model, caps);
+  return caps;
+}
+
+/** Tool mode: the model supports tools, is good at them, and BMO_TOOLS is not 0. */
+const toolsFor = (model, caps) => process.env.BMO_TOOLS !== '0'
+  && caps.includes('tools') && (process.env.BMO_TOOLS === '1' || !NO_TOOLS_RE.test(model));
 
 async function listModels() {
   const res = await fetch(`${BASE}/api/tags`, { signal: AbortSignal.timeout(3000) });
@@ -18,7 +43,7 @@ async function listModels() {
   return models.map((m) => m.name);
 }
 
-/** -> { ok: true, model, models } | { ok: false, error, models? } */
+/** -> { ok: true, model, models, tools } | { ok: false, error, models? }  (tools: BMO chains tool calls) */
 async function status() {
   let models;
   try {
@@ -44,18 +69,21 @@ async function status() {
     };
   }
   cachedModel = model;
-  return { ok: true, model, models };
+  const caps = await capabilities(model);
+  return { ok: true, model, models, tools: toolsFor(model, caps) };
 }
 
 /**
- * Streaming chat. Calls onDelta(textChunk) as tokens arrive; resolves with the full text.
- * @param {{messages: {role: string, content: string}[], signal?: AbortSignal, onDelta?: (s: string) => void}} p
+ * Streaming chat. Calls onDelta(textChunk) as tokens arrive.
+ * Without tools, resolves with the full text. With tools (Ollama's function definitions),
+ * resolves with { content, toolCalls: [{ function: { name, arguments } }] }.
+ * @param {{messages: object[], tools?: object[], signal?: AbortSignal, onDelta?: (s: string) => void}} p
  */
-async function chat({ messages, signal, onDelta }) {
+async function chat({ messages, tools, signal, onDelta }) {
   const run = { started: performance.now(), firstToken: null, stats: null };
   const seconds = (t) => (t - run.started) / 1000;
   try {
-    const text = await streamChat({ messages, signal, onDelta }, run);
+    const reply = await streamChat({ messages, tools, signal, onDelta }, run);
     telemetry.llmReply({
       model: cachedModel,
       outcome: 'ok',
@@ -63,7 +91,7 @@ async function chat({ messages, signal, onDelta }) {
       firstToken: run.firstToken && seconds(run.firstToken),
       stats: run.stats,
     });
-    return text;
+    return tools ? reply : reply.content;
   } catch (err) {
     const outcome = signal?.aborted ? 'aborted' : 'error';
     telemetry.llmReply({ model: cachedModel, outcome, seconds: seconds(performance.now()) });
@@ -73,11 +101,12 @@ async function chat({ messages, signal, onDelta }) {
 }
 
 /** The streaming request itself. Fills run.firstToken (time of the first word) and run.stats. */
-async function streamChat({ messages, signal, onDelta }, run) {
+async function streamChat({ messages, tools, signal, onDelta }, run) {
   if (!cachedModel) {
     const s = await status();
     if (!s.ok) throw new Error(s.error);
   }
+  const caps = await capabilities(cachedModel);
   const res = await fetch(`${BASE}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -85,10 +114,14 @@ async function streamChat({ messages, signal, onDelta }, run) {
     body: JSON.stringify({
       model: cachedModel,
       messages,
+      ...(tools?.length ? { tools } : {}),
+      // qwen3 & co. think before answering by default: too slow for a chatty friend
+      ...(caps.includes('thinking') ? { think: false } : {}),
       stream: true,
       keep_alive: '30m',
       // num_predict: room for full answers (steps, explanations); num_ctx: the long prompt + web pages fit
-      options: { temperature: 0.8, top_p: 0.9, num_predict: 700, num_ctx: 8192, repeat_penalty: 1.1 },
+      // (tool calls: a bit less random, so names and paths are copied exactly)
+      options: { temperature: tools ? 0.6 : 0.8, top_p: 0.9, num_predict: 700, num_ctx: 8192, repeat_penalty: 1.1 },
     }),
   });
   if (!res.ok) throw new Error(`Ollama /api/chat HTTP ${res.status}: ${await res.text()}`);
@@ -96,6 +129,7 @@ async function streamChat({ messages, signal, onDelta }, run) {
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  const toolCalls = [];
   for await (const chunk of res.body) {
     buf += decoder.decode(chunk, { stream: true });
     let nl;
@@ -106,6 +140,7 @@ async function streamChat({ messages, signal, onDelta }, run) {
       const msg = JSON.parse(line);
       if (msg.error) throw new Error(msg.error);
       if (msg.done) run.stats = msg; // token counts and timings
+      if (msg.message?.tool_calls?.length) toolCalls.push(...msg.message.tool_calls);
       const delta = msg.message?.content || '';
       if (delta) {
         run.firstToken ??= performance.now();
@@ -114,10 +149,10 @@ async function streamChat({ messages, signal, onDelta }, run) {
       }
     }
   }
-  return full;
+  return { content: full, toolCalls };
 }
 
 /** Forget the picked model (the settings changed): the next call picks again. */
-function reset() { cachedModel = null; }
+function reset() { cachedModel = null; capsCache.clear(); }
 
 module.exports = { status, chat, listModels, reset, BASE };

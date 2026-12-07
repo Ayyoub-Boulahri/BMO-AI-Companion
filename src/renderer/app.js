@@ -12,6 +12,7 @@ import { createSettingsPanel } from './ui/settings-panel.js';
 import { createAlerts } from './features/alerts/alerts.js';
 import { buildMessages } from '../shared/brain/prompt.js';
 import { StreamParser } from '../shared/brain/parser.js';
+import { TOOLS } from '../shared/brain/tools.js';
 import { checkAction, nameFrom, isVagueLookup, claimsDone } from '../shared/intents/index.js';
 
 const $ = (id) => document.getElementById(id);
@@ -88,7 +89,7 @@ async function refreshBrain() {
     brain = { ok: false, error: err.message };
   }
   brainEl.textContent = brain.ok ? `brain: ${brain.model}` : 'brain: offline';
-  brainEl.title = brain.ok ? `Ollama model ${brain.model}` : brain.error || 'Ollama not reachable';
+  brainEl.title = brain.ok ? `Ollama model ${brain.model}${brain.tools ? ' (tool calling: BMO can chain actions)' : ' (action tags)'}` : brain.error || 'Ollama not reachable';
   brainEl.classList.toggle('ok', brain.ok);
   return brain;
 }
@@ -116,6 +117,8 @@ async function ask({ note } = {}) {
   voice.stop();
   clearTimeout(decayTimer);
   const t = ++turn;
+  // Models good at tool calling (qwen) chain real tools; the others write one [ACTION:...] tag.
+  if (brain.ok && brain.tools) return askTools(t, note);
 
   const last = chat.history.at(-1);
   const userText = !note && last?.role === 'user' ? last.text : ''; // what this reply answers
@@ -242,6 +245,115 @@ async function ask({ note } = {}) {
   } finally {
     if (current === req) current = null;
   }
+}
+
+const MAX_TOOL_ROUNDS = 6; // tool calls before BMO must answer (a chain like find -> folder -> copy -> open is 4)
+
+/**
+ * Tool mode: the model calls tools (src/shared/brain/tools.js), reads their results, maybe calls
+ * more, then answers. Text the model writes along the way streams to the bubble and the voice
+ * as one line. Lock / close / sing run after the reply (ctx.later), like their action tags.
+ */
+async function askTools(t, note) {
+  const last = chat.history.at(-1);
+  const userText = !note && last?.role === 'user' ? last.text : '';
+  face.setEmotion('thinking');
+  chat.thinking();
+
+  const context = [...modules.context(), ...eggs.context(), mood.context()].filter(Boolean);
+  const messages = buildMessages(chat.history, { userName: settings.name, context, note, tools: true });
+  const tools = note ? [] : TOOLS; // idle comments, alerts and follow-ups only talk
+  const ctx = { userText, later: [] };
+  const done = []; // tools that worked in this answer (for the honesty guard)
+  let stream = null;
+  let line = null;
+  let said = ''; // text shown and spoken so far, all rounds
+  let emotion = 'happy';
+  const alive = () => t === turn;
+  const begin = (e) => {
+    sfx.play('reply');
+    face.setEmotion(e);
+    line = startLine();
+    stream = chat.stream(line.typing);
+  };
+  const show = (text) => {
+    stream?.push(text);
+    line?.speech?.push(text);
+    said += text;
+  };
+
+  let parser;
+  for (let round = 0; ; round++) {
+    parser = new StreamParser(emotion);
+    let shown = 0; // characters of this round already shown
+    const onDelta = (delta) => {
+      if (current !== req) return;
+      const out = parser.push(delta);
+      if (out.emotion) {
+        emotion = out.emotion;
+        if (!stream) begin(emotion);
+        else face.setEmotion(emotion);
+      }
+      if (out.text) {
+        show((said && !shown && !/^\s/.test(out.text) ? ' ' : '') + out.text); // a new round starts a new sentence
+        shown += out.text.length;
+      }
+    };
+    const req = window.bmo.llm.chat(messages, onDelta, { tools: round < MAX_TOOL_ROUNDS ? tools : [] });
+    current = req;
+    let res;
+    try {
+      res = await req.done;
+    } catch (err) {
+      if (current !== req) return; // aborted by a newer message
+      console.error('[BMO] LLM error', err);
+      stream?.cancel();
+      voice.stop();
+      current = null;
+      await refreshBrain();
+      sfx.play('error');
+      return bmoSays({ emotion: 'confused', text: 'Uh oh. BMO brain made a funny noise and stopped. Can you say that again?' });
+    }
+    if (current !== req || !alive()) return; // superseded
+    // The IPC answer can overtake the last streamed chunks: catch up from the full text.
+    if (res.content.length > parser.raw.length && res.content.startsWith(parser.raw)) onDelta(res.content.slice(parser.raw.length));
+    const calls = res.toolCalls || [];
+    if (!calls.length) break; // the answer
+
+    // Tool round: run the calls in order, give the results back, ask again.
+    messages.push({ role: 'assistant', content: res.content, tool_calls: calls });
+    current = { abort() {} }; // busy (no idle comments, pokes) while the tools run
+    if (!stream) face.setEmotion('thinking');
+    for (const call of calls) {
+      const name = call.function?.name || '';
+      const result = await modules.runTool(name, call.function?.arguments, ctx);
+      if (!alive()) return; // the friend said something new meanwhile
+      if (result.ok) done.push(name);
+      messages.push({ role: 'tool', tool_name: name, content: JSON.stringify(result).slice(0, 8000) });
+    }
+  }
+
+  // The last round's full text (the stream may hold back a tag or a stage direction).
+  const final = parser.finish();
+  const rest = final.text.slice(Math.max(0, parser.emitted));
+  if (rest) show(rest);
+  if (!stream) begin(emotion);
+  if (!said.trim()) show('Hmm... BMO forgot what BMO was going to say!');
+  line.speech?.finish();
+  const req = current;
+  const finished = (async () => {
+    await stream.finish({ text: said.trim(), emotion });
+    if (current === req) await voice.idle();
+  })();
+  for (const action of ctx.later) modules.run(action, t, finished); // lock / close / sing: once BMO has spoken
+  await finished;
+  if (current !== req) return; // interrupted while typing or speaking
+  current = null;
+  // "BMO wrote it in the file!" with no tool behind it: BMO owns up instead of leaving a lie.
+  if (!done.length && !ctx.later.length && claimsDone(said, userText)) {
+    return bmoSays({ emotion: 'sad', text: 'Oops, BMO has to be honest: nothing happened on the computer. BMO cannot do that yet, or did not understand. Can you say it another way?' });
+  }
+  scheduleDecay();
 }
 
 // ---------- chat ----------

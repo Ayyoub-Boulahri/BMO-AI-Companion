@@ -35,6 +35,7 @@
 - **A real character.** An SVG face with 11 emotions, blinking, looking around, a mouth that moves with its voice, easter eggs, and a mood memory that notices when you're having a bad day.
 - **Talks and listens.** Natural voice with [edge-tts](https://github.com/rany2/edge-tts), push-to-talk with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (hold <kbd>Space</kbd>).
 - **Useful.** Music, weather, timers and alarms, web answers, notes, files and folders, screenshots, volume, clipboard, system status.
+- **Chains actions.** With a tool-calling model (`qwen3:14b`), one request can run several steps: *"find my CV, copy it to a new folder called Applications and open it"*.
 - **Safe on your computer.** It only runs a fixed list of actions. It never runs commands written by the model, never deletes anything, and asks before closing an app.
 - **One-command install** with Docker, on the GPU when you have an NVIDIA card. Optional Grafana dashboard, and BMO says alerts out loud.
 
@@ -60,6 +61,7 @@ Just talk to it. Some things to try:
 | **Timers and alarms** | "set a timer for 10 minutes", "wake me up at 7:30", "cancel the timer" |
 | **Apps and websites** | "open Firefox", "open my downloads", "open youtube", "google pizza in Lyon" |
 | **Files and folders** | "create a folder called AU on my desktop", "inside that folder, create au.txt", "write hello in that file", "save that in a new file called match", "what's in notes.md?", "where is my CV?" |
+| **Several steps at once** (qwen) | "find my CV, copy it to a new folder called Applications and open it", "set a 10 minute timer and note that the pasta is cooking" |
 | **Notes** | "write down that I need to buy milk", "read my notes" |
 | **Computer** | "take a screenshot of Chrome", "volume up", "how's my battery?", "lock my computer", "close the calculator" (asks first) |
 | **Clipboard** | "translate what I copied", "copy that" |
@@ -82,6 +84,7 @@ The installer downloads the model (`llama3.1:8b`, about 4.9 GB) and creates **BM
 
 | Install option (Linux / Windows) | What it does |
 |---|---|
+| `--model qwen3:14b` / `-Model` | **recommended with an NVIDIA GPU**: BMO chains actions with tool calling (about 9 GB) |
 | `--model llama3.2:3b` / `-Model` | a smaller model (about 2 GB), for computers without a GPU |
 | `--no-voice` / `-NoVoice` | skip the voice container (saves about 1.5 GB) |
 | `--stt-model base.en` / `-SttModel` | a smaller speech-to-text model |
@@ -108,7 +111,7 @@ Quitting BMO from the tray icon also stops the containers.
 Without Docker, with [Ollama](https://ollama.com/download) installed on your computer:
 
 ```bash
-ollama pull llama3.1:8b
+ollama pull qwen3:14b      # with a GPU: chains actions (tool calling); else llama3.1:8b
 pip install edge-tts faster-whisper   # optional: voice and push-to-talk
 npm install
 npm start
@@ -132,7 +135,8 @@ Click the screen to poke BMO. Closing the window keeps BMO in the system tray, s
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BMO_MODEL` | first installed of `llama3.1:8b`, `llama3:8b`, `mistral`, `phi3:mini` | force a model (disables the choice in the settings) |
+| `BMO_MODEL` | first installed of `qwen3:14b`, `qwen2.5:14b`, `qwen3:8b`, `qwen2.5:7b`, `llama3.1:8b`, ... | force a model (disables the choice in the settings) |
+| `BMO_TOOLS` | automatic | `0`: always use action tags, `1`: tool calling even with llama/mistral |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server |
 | `BMO_VOICE` | `en-GB-MaisieNeural` | edge-tts voice |
 | `BMO_VOICE_RATE` | `+25%` | speaking speed |

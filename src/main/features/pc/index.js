@@ -5,7 +5,7 @@
 const { BMO_DIR, inHome, findFolder } = require('./common');
 const { findApp } = require('./apps');
 const { open, search, findSite } = require('./open');
-const { createFile, createFolder, find, readText, writeFile, openFile, files, resolveDir, CREATE_IN } = require('./files');
+const { createFile, createFolder, copyFile, find, readText, writeFile, openFile, files, resolveDir, CREATE_IN } = require('./files');
 const { note, readNotes } = require('./notes');
 const { closeApp } = require('./windows');
 const { screenshot } = require('./screenshot');
@@ -14,5 +14,5 @@ const { clipboardRead, clipboardWrite } = require('./clipboard');
 
 module.exports = {
   open, search, note, screenshot, volume, lock, files, readNotes, closeApp, status, clipboardRead, clipboardWrite,
-  createFile, createFolder, find, readText, writeFile, openFile, inHome, resolveDir, findApp, findFolder, findSite, BMO_DIR, CREATE_IN,
+  createFile, createFolder, copyFile, find, readText, writeFile, openFile, inHome, resolveDir, findApp, findFolder, findSite, BMO_DIR, CREATE_IN,
 };
