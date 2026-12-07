@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' bmo-media:; connect-src 'self' http://localhost:11434 http://127.0.0.1:11434 https://api.open-meteo.com" />
+  <title>BMO</title>
+  <link rel="stylesheet" href="ui/styles/bmo.css" />
+</head>
+<body>
+  <header class="topbar">
+    <span id="brain" class="brain">brain: …</span>
+    <span class="topbar-right">
+      <button id="sfx-toggle" class="log-toggle" type="button" title="8-bit sound effects (Ctrl+B)">beeps: on</button>
+      <button id="voice-toggle" class="log-toggle" type="button" title="BMO's voice (Ctrl+M)">voice: on</button>
+      <button id="log-toggle" class="log-toggle" type="button" title="Chat log (Ctrl+H)">chat log</button>
+      <button id="settings-toggle" class="log-toggle" type="button" title="Settings (Ctrl+,)">settings</button>
+    </span>
+  </header>
+
+  <div id="settings" class="settings" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <form id="settings-form" class="settings-card" autocomplete="off">
+      <div class="settings-head">
+        <span id="settings-title">BMO settings</span>
+        <button id="settings-close" type="button" aria-label="Close settings">×</button>
+      </div>
+      <label>Your name
+        <input id="set-name" type="text" maxlength="40" placeholder="BMO calls you &quot;friend&quot;" />
+      </label>
+      <label>Home city (for the weather)
+        <span class="set-row">
+          <input id="set-city" type="text" maxlength="80" placeholder="e.g. Lyon" />
+          <button id="set-city-save" type="button">Set</button>
+        </span>
+        <small id="set-city-status" class="set-note"></small>
+      </label>
+      <label>Brain (Ollama model)
+        <select id="set-model"></select>
+        <small id="set-model-note" class="set-note"></small>
+      </label>
+      <label>Voice
+        <span class="set-row">
+          <select id="set-voice"></select>
+          <button id="set-voice-test" type="button">Test</button>
+        </span>
+      </label>
+      <label>Voice speed <output id="set-rate-out"></output>
+        <input id="set-rate" type="range" min="-20" max="60" step="5" />
+      </label>
+      <div class="set-checks">
+        <label class="check"><input id="set-voice-on" type="checkbox" /> BMO talks out loud</label>
+        <label class="check"><input id="set-sfx-on" type="checkbox" /> 8-bit beeps</label>
+        <label class="check"><input id="set-tray" type="checkbox" /> Closing the window keeps BMO in the tray</label>
+      </div>
+      <small class="set-note">Changes are saved right away.</small>
+    </form>
+  </div>
+
+  <aside id="log" class="log" hidden aria-label="Chat log">
+    <div class="log-head">
+      <span>Chat log</span>
+      <button id="log-close" type="button" aria-label="Close chat log">×</button>
+    </div>
+    <ol id="log-list" class="log-list"></ol>
+  </aside>
+
+  <main class="stage">
+    <div class="bubble-slot">
+      <div id="bubble" class="bubble" aria-live="polite">
+        <div id="bubble-text" class="bubble-text"></div>
+        <div class="dots" aria-label="BMO is thinking"><i></i><i></i><i></i></div>
+      </div>
+    </div>
+
+    <div id="bmo" class="bmo">
+      <div class="screen" id="screen" title="Poke BMO!">
+        <svg id="face" viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg" aria-label="BMO's face">
+          <!-- extras (behind features) -->
+          <g id="x-blush" class="extra">
+            <ellipse cx="62" cy="118" rx="16" ry="8" class="blush" />
+            <ellipse cx="238" cy="118" rx="16" ry="8" class="blush" />
+          </g>
+
+          <!-- brows -->
+          <path id="brow-l" class="brow" />
+          <path id="brow-r" class="brow" />
+
+          <!-- eyes: gaze (look around) > blink (scaleY) > eye paths -->
+          <g id="gaze" class="gaze">
+            <g id="blink" class="blink">
+              <path id="eye-l" class="eye" />
+              <path id="eye-r" class="eye" />
+            </g>
+          </g>
+
+          <path id="mouth" class="mouth" />
+
+          <!-- extras (in front) -->
+          <g id="x-sparkles" class="extra">
+            <path class="sparkle s1" d="M40 30 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4 z" />
+            <path class="sparkle s2" d="M258 24 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 l8 -3 z" />
+            <path class="sparkle s3" d="M262 150 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 z" />
+          </g>
+          <g id="x-question" class="extra">
+            <text x="252" y="58" class="glyph bob">?</text>
+          </g>
+          <g id="x-exclaim" class="extra">
+            <text x="256" y="58" class="glyph bob">!</text>
+          </g>
+          <g id="x-tear" class="extra">
+            <path class="tear" d="M92 104 q6 10 6 15 a6 6 0 0 1 -12 0 q0 -5 6 -15 z" />
+          </g>
+          <g id="x-sweat" class="extra">
+            <path class="sweat" d="M246 40 q7 11 7 17 a7 7 0 0 1 -14 0 q0 -6 7 -17 z" />
+          </g>
+          <g id="x-zzz" class="extra">
+            <text x="232" y="62" class="zzz z1">z</text>
+            <text x="248" y="48" class="zzz z2">z</text>
+            <text x="264" y="34" class="zzz z3">Z</text>
+          </g>
+          <g id="x-shine" class="extra">
+            <path class="sparkle s2" d="M256 26 l5 12 l12 5 l-12 5 l-5 12 l-5 -12 l-12 -5 l12 -5 z" />
+          </g>
+          <g id="x-hearts" class="extra">
+            <path class="heart h1" d="M40 46 c-6 -8 -18 -2 -12 8 l12 12 l12 -12 c6 -10 -6 -16 -12 -8 z" />
+            <path class="heart h2" d="M258 40 c-5 -6 -14 -1 -9 6 l9 9 l9 -9 c5 -7 -4 -12 -9 -6 z" />
+          </g>
+
+          <!-- costumes (stay on across emotions) -->
+          <g id="costume-detective" class="costume">
+            <path class="hat" d="M104 42 Q104 8 150 8 Q196 8 196 42 Z" />
+            <path class="hat-band" d="M104.5 31 H195.5 V40 H104.5 Z" />
+            <path class="hat-line" d="M128 12 V31 M150 8 V31 M172 12 V31" />
+            <ellipse class="hat" cx="150" cy="43" rx="66" ry="6" />
+            <circle class="lens" cx="248" cy="150" r="17" />
+            <path class="lens-shine" d="M238 143 q4 -7 11 -7" />
+            <path class="handle" d="M260 162 L280 182" />
+          </g>
+        </svg>
+
+        <!-- boot-up screen (removed once BMO is awake) -->
+        <div id="boot" class="boot">
+          <svg id="boot-logo" class="boot-logo" viewBox="0 0 13 5" aria-label="BMO"></svg>
+          <div id="boot-bar" class="boot-bar"></div>
+          <div id="boot-msg" class="boot-msg">starting up...</div>
+        </div>
+
+        <!-- BMO chop! -->
+        <div id="chop" class="chop" hidden><span>CHOP!</span></div>
+
+        <!-- module overlays on BMO's screen -->
+        <div class="screen-top">
+          <div id="weather-card" class="weather-card" hidden>
+            <svg id="wx-icon" class="wx-icon" viewBox="0 0 32 32" aria-hidden="true"></svg>
+            <div class="wx-text">
+              <b id="wx-temp"></b>
+              <span id="wx-place"></span>
+              <span id="wx-desc"></span>
+            </div>
+          </div>
+          <div id="pc-card" class="pc-card" hidden title="">
+            <svg id="pc-icon" class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"></svg>
+            <div class="pc-text"><b id="pc-title"></b><span id="pc-label"></span></div>
+          </div>
+          <div id="timer-chip" class="timer-chip" hidden></div>
+        </div>
+        <div id="flash" class="flash" hidden></div>
+        <div id="confirm" class="confirm" hidden role="group" aria-label="BMO is asking">
+          <span id="confirm-text"></span>
+          <button id="confirm-yes" type="button">Yes</button>
+          <button id="confirm-no" type="button">No</button>
+        </div>
+        <div id="countdown" class="countdown" hidden></div>
+        <div id="player" class="player" hidden>
+          <div id="bars" class="bars" aria-hidden="true"></div>
+          <div class="track"><span id="track-name"></span></div>
+          <button id="music-stop" class="music-stop" type="button" title="Stop the music" aria-label="Stop the music"></button>
+        </div>
+      </div>
+
+      <div class="controls" aria-hidden="true">
+        <div class="row">
+          <div class="slot"></div>
+          <div class="dot-blue"></div>
+        </div>
+        <div class="row">
+          <div class="dpad"><span></span><span></span></div>
+          <div class="buttons">
+            <div class="tri"></div>
+            <div class="btn-green"></div>
+            <div class="btn-red"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <form id="chat-form" class="chat-form" autocomplete="off">
+      <input id="chat-input" type="text" placeholder="Type, or hold Space to talk..." aria-label="Message BMO" />
+      <button id="mic" class="mic" type="button" aria-label="Hold to talk" title="Hold to talk, or hold Space">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+      </button>
+      <button type="submit">Send</button>
+    </form>
+
+    <div class="dev">
+      <button id="dev-toggle" class="dev-toggle" type="button" title="Show face states (Ctrl+E)">faces</button>
+      <div id="dev-bar" class="dev-bar" hidden></div>
+    </div>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

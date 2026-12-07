@@ -1,0 +1,36 @@
+# BMO's background services. You normally don't run this directly:
+# infra/docker/install.sh (or install.ps1) sets it up and infra/docker/bmo.sh (or bmo.ps1) starts/stops it.
+name: bmo
+
+# Optional monitoring stack (only with the "monitoring" profile), kept in its own folder.
+include:
+  - ../monitoring/compose.yml
+
+services:
+  # The AI brain. Models are kept in the "ollama-models" volume.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: bmo-ollama
+    ports:
+      - "127.0.0.1:11434:11434" # only reachable from this computer
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Ears and mouth (optional: skipped with install --no-voice).
+  voice:
+    build: .
+    image: bmo-voice:latest
+    container_name: bmo-voice
+    init: true # so "docker compose stop" is instant
+    volumes:
+      - ../../src/main/features/voice:/app:ro
+      - whisper-cache:/home/bmo/.cache
+
+volumes:
+  ollama-models:
+  whisper-cache:

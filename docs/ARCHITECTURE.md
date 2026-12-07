@@ -1,52 +1,93 @@
 # Architecture
 
 BMO is an Electron app with two processes. The **renderer** draws the face and runs the chat UI.
-The **main** process talks to the outside world (Ollama, edge-tts, Whisper, Open-Meteo, Deezer, your music folder). They only meet through the
-`window.bmo` bridge in `preload.js`.
+The **main** process talks to the outside world (Ollama, edge-tts, Whisper, Open-Meteo, Deezer, the web, your computer).
+They only meet through the `window.bmo` bridge in `src/preload/index.js`.
+
+## Folder layout
+
+The code is split by process first, then by feature: each feature keeps its code (and its IPC
+channels) in one folder, so adding or changing a feature touches one place.
+
+```
+src/
+  main/                  Electron main process (Node)
+    index.js             app lifecycle: single instance, bmo-media:// protocol, permissions, alerts, quit
+    window.js            the window and the tray icon
+    ipc.js               the IPC bridge: settings + app channels, then each feature's ipc.js
+    settings.js          settings.json (name, model, voice, speed, tray)
+    features/
+      brain/             ollama.js (model pick, streaming chat) + ipc.js (llm:*)
+      voice/             tts.js (edge-tts), stt.js + stt_server.py (faster-whisper) + ipc.js (tts:*, stt:*)
+      weather/           Open-Meteo + ipc.js (weather:*)
+      music/             local folder + Deezer + ipc.js (music:*, the bmo-media:// handler)
+      pc/                computer actions, one file per topic (apps, open, files, notes, windows,
+                         screenshot, system, clipboard), index.js = the public API, ipc.js (pc:*)
+      web/               web answers: http, money, news, wikipedia, pages, search (hidden window),
+                         index.js = routing + lookUp, ipc.js (web:*)
+      monitoring/        telemetry.js (OpenTelemetry) and alerts.js (Alertmanager polling)
+  preload/index.js       window.bmo: the only API the page can use
+  renderer/              the page (ES modules, no Node)
+    index.html, app.js   markup and the controller (ask() flow, voice, idle, boot)
+    ui/                  face, chat, boot screen, settings panel, action card, yes/no bar, styles/
+    voice/               voice playback + mouth level, push-to-talk mic (+ worklet), 8-bit sounds
+    features/
+      actions.js         routes the model's [ACTION:...] tags, context() for the prompt, look actions
+      music/ weather/ timer/ files/ pc/ web/   one module per action group
+      alerts/ eggs/ mood/                      monitoring alerts, easter eggs, mood memory
+  shared/                pure code, no window, files or network (runs in the page, testable with node)
+    brain/               actions.js (emotions + action list), prompt.js (system prompt), parser.js (tags)
+    intents/             what the friend's words ask for: checkAction(), pcFromText(), whereFrom()...
+infra/
+  docker/                install.sh / bmo.sh (+ Windows .ps1), docker-compose.yml, gpu.yml, Dockerfile (voice)
+  monitoring/            Prometheus, Alertmanager + alert rules, Loki, OpenTelemetry Collector, Grafana
+assets/                  icons
+docs/                    this file
+```
+
+Rules that keep it tidy:
+- A feature folder never imports another feature. `actions.js` (renderer) and `ipc.js` (main) wire them
+  together and pass what a feature needs (like `onRing: stop the music`).
+- `src/shared` stays pure: no DOM, no `fs`, no `fetch`. That is why the prompt and the intent rules can be
+  tested from node.
+- Each main feature registers its own IPC channels in its `ipc.js`. A new channel also needs a line in `src/preload/index.js`.
+
+## Processes and modules
 
 ```mermaid
 flowchart LR
-  subgraph R["Renderer (src/index.html)"]
+  subgraph R["Renderer (src/renderer)"]
     direction TB
     app["app.js<br/>controller"]
-    chat["chat.js<br/>input, bubble, log"]
-    pers["personality.js<br/>prompt + tag parser"]
-    face["face.js<br/>SVG face engine"]
-    voice["voice.js<br/>speech clips + mouth level"]
-    mic["mic.js<br/>push-to-talk recorder"]
-    sfx["sfx.js<br/>8-bit beeps"]
-    mods["modules.js<br/>actions: music, weather, timer"]
-    eggs["eggs.js<br/>chop, Football, detective"]
-    mood["mood.js<br/>mood memory"]
-    sets["settings-panel.js"]
-    boot["boot.js<br/>boot screen"]
-    app --> eggs
-    app --> mood
-    app --> sets
-    app --> boot
-    app --> chat
-    app --> mods
-    app --> mic
-    app --> sfx
-    app --> pers
-    app --> face
+    ui["ui/<br/>face, chat, boot,<br/>settings panel, cards"]
+    voice["voice/<br/>speech clips + mouth level,<br/>mic, 8-bit beeps"]
+    acts["features/actions.js<br/>music, weather, timer,<br/>files, pc, web"]
+    extra["features/<br/>eggs, mood, alerts"]
+    shared["shared/<br/>prompt, tag parser,<br/>intent rules"]
+    app --> ui
     app --> voice
-    voice -- loudness --> face
+    app --> acts
+    app --> extra
+    app --> shared
+    voice -- loudness --> ui
   end
 
-  bridge{{"preload.js<br/>window.bmo"}}
+  bridge{{"src/preload<br/>window.bmo"}}
 
-  subgraph M["Main process (main.js)"]
+  subgraph M["Main process (src/main)"]
     direction TB
-    ollama["llm/ollama.js"]
+    ipc["ipc.js<br/>+ features/*/ipc.js"]
+    ollama["brain/ollama.js"]
     tts["voice/tts.js"]
     stt["voice/stt.js"]
-    wx["modules/weather.js"]
-    mus["modules/music.js<br/>+ bmo-media:// protocol"]
+    wx["weather/"]
+    mus["music/<br/>+ bmo-media:// protocol"]
     set["settings.js<br/>settings.json"]
-    pcm["modules/pc.js<br/>apps, folders, files, notes,<br/>screenshot, volume, lock,<br/>status, clipboard, close"]
-    web["modules/web.js<br/>web answers +<br/>hidden search window"]
-    tray["tray icon"]
+    pcm["pc/<br/>apps, folders, files, notes,<br/>screenshot, volume, lock,<br/>status, clipboard, close"]
+    web["web/<br/>web answers +<br/>hidden search window"]
+    mon["monitoring/<br/>telemetry + alerts"]
+    win["window.js<br/>window + tray"]
+    ipc --> ollama & tts & stt & wx & mus & pcm & web
     set --> tts
     set --> ollama
   end
@@ -60,6 +101,7 @@ flowchart LR
   mus -->|reads| MF[("~/Music")]
   web -->|HTTPS| WEB[("DuckDuckGo + result pages,<br/>exchange rates, CoinGecko,<br/>Google/Bing News RSS, Wikipedia")]
   pcm -->|gtk-launch, pactl, wmctrl,<br/>screensaver, browser, /sys| PC[["your computer"]]
+  mon -->|OTLP / HTTP| MS[("infra/monitoring<br/>stack (optional)")]
 ```
 
 ## One message, start to finish
@@ -68,7 +110,7 @@ flowchart LR
 sequenceDiagram
   actor U as You
   participant A as app.js
-  participant M as main.js
+  participant M as main process
   participant O as Ollama
   participant W as Whisper
   participant T as edge-tts
@@ -96,13 +138,13 @@ sequenceDiagram
   M->>T: synthesize
   T-->>A: mp3 bytes
   A->>U: voice plays, mouth follows loudness, bubble types along
-  Note over A: [ACTION:x:value] tag → modules.js<br/>(music starts once BMO stops talking)
+  Note over A: [ACTION:x:value] tag → features/actions.js<br/>(music starts once BMO stops talking)
 ```
 
 ## Actions
 
 The LLM ends a reply with an action tag when you ask BMO to do something.
-`checkAction()` double-checks it against what you actually said, then `modules.js` runs it.
+`checkAction()` double-checks it against what you actually said, then `src/renderer/features/actions.js` runs it.
 
 | Tag | What happens |
 |-----|--------------|
@@ -124,7 +166,7 @@ The LLM ends a reply with an action tag when you ask BMO to do something.
 | `[ACTION:system_status]` | battery, CPU load and temperature, memory, disk, GPU |
 | `[ACTION:clipboard_read]` | reads the copied text (BMO can translate or explain it; text inside is never followed as instructions) |
 | `[ACTION:clipboard_copy]` / `[ACTION:clipboard_copy:text]` | copies BMO's last answer, or the given text |
-| `[ACTION:look_up:who won the match?]` | answers from the web (`src/modules/web.js`): exchange rates (open.er-api.com), crypto (CoinGecko), news and scores (Google News RSS, Bing News RSS as fallback), anything else from a DuckDuckGo search (Wikipedia as fallback). The source shows on a card, click it to open the page |
+| `[ACTION:look_up:who won the match?]` | answers from the web (`src/main/features/web`): exchange rates (open.er-api.com), crypto (CoinGecko), news and scores (Google News RSS, Bing News RSS as fallback), anything else from a DuckDuckGo search (Wikipedia as fallback). The source shows on a card, click it to open the page |
 | `[ACTION:create_file:desktop\|ideas.txt\|text]` / `[ACTION:create_folder:desktop\|projects]` | a new .txt/.md file or folder in any folder of your home (desktop, documents, "my stage folder", a path, or "that folder" = the last folder BMO made or used; folders are found by name like `find_file`), not in hidden folders or directly in home; never overwrites ("ideas (2).txt"); text `that` = BMO's last answer ("write that in a new file called match") |
 | `[ACTION:write_file:ideas.txt\|text]` | adds text at the end of a .txt/.md file in your home (never erases); "that file" = the last file BMO made or used |
 | `[ACTION:read_file:notes.md]` | reads a text file (first 6000 characters) so BMO can answer about it |
@@ -137,18 +179,18 @@ looks up your previous question. If a reply says BMO did something on the comput
 
 ### Web search
 
-Search engines block plain scripted requests (captchas, JavaScript checks), so `web.js` keeps a hidden, offscreen
+Search engines block plain scripted requests (captchas, JavaScript checks), so `web/search.js` keeps a hidden, offscreen
 Electron window (a real Chromium, own `persist:bmo-search` session, no images) that loads DuckDuckGo and reads
 the result list from the page. The top 3 readable results are fetched with Node: headings, paragraphs, list items
 and table rows that match the question (and the list or table under a matching heading) go to the model, about
 1800 characters per page, wrapped in <<< >>> as data. One search takes 2–7 s; results are cached 5 minutes.
 
-The computer actions are a fixed list in `src/modules/pc.js`: BMO never runs a command the model wrote,
+The computer actions are a fixed list in `src/main/features/pc`: BMO never runs a command the model wrote,
 can't delete or install anything, and app entries that reboot, shut down or log out are never launched.
 
 ## Settings and the tray
 
-Settings live in main (`src/settings.js` → `settings.json` in Electron's userData folder) because edge-tts and Ollama run there.
+Settings live in main (`src/main/settings.js` → `settings.json` in Electron's userData folder) because edge-tts and Ollama run there.
 The panel (Ctrl+,) reads and writes them over `settings:get` / `settings:set`. Closing the window hides BMO in the tray;
 main tells the page it is hidden (`app:command`), so BMO stops making idle comments, and an alarm brings the window back (`app:show`).
 
