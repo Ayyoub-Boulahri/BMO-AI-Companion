@@ -14,7 +14,7 @@ export const ACTIONS = {
   stop_timer: null,
   set_location: 'city',
   sing: null,
-  // on the computer (src/modules/pc.js)
+  // on the computer (src/main/features/pc)
   open: 'app, folder, website or file',
   search_web: 'what to search',
   take_note: 'the note',

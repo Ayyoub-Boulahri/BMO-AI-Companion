@@ -3,7 +3,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const settings = require('../settings');
+const settings = require('../../settings');
 
 // Voice and speed come from the settings (defaults: BMO_VOICE / BMO_VOICE_RATE).
 const PITCH = '+15Hz';

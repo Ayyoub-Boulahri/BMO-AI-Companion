@@ -28,7 +28,7 @@ services:
     container_name: bmo-voice
     init: true # so "docker compose stop" is instant
     volumes:
-      - ../src/voice:/app:ro
+      - ../src/main/features/voice:/app:ro
       - whisper-cache:/home/bmo/.cache
 
 volumes:

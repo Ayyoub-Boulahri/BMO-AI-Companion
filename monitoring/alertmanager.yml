@@ -1,7 +1,7 @@
 # Alertmanager: receives the alerts Prometheus fires (alerts.yml) and decides which ones
 # are worth telling: silenced ones (http://localhost:9093, or Grafana > Alerting > Silences)
 # and inhibited ones are hidden. BMO reads the remaining alerts from Alertmanager's API and
-# says them out loud (src/modules/alerts.js), so nothing is sent from here.
+# says them out loud (src/main/features/monitoring/alerts.js), so nothing is sent from here.
 
 route:
   receiver: bmo

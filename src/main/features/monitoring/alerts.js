@@ -2,7 +2,7 @@
 // passes the new and resolved ones to the window, where BMO says them. Only with monitoring on
 // (BMO_ALERTMANAGER_URL, set by docker/bmo.sh / bmo.ps1). BMO asks every 15 s instead of
 // Alertmanager calling BMO (a webhook), so BMO never opens a port on the computer.
-const telemetry = require('../telemetry');
+const telemetry = require('./telemetry');
 
 const BASE = (process.env.BMO_ALERTMANAGER_URL || '').replace(/\/$/, '');
 const POLL_MS = 15000;

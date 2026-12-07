@@ -3,7 +3,7 @@
 // the OpenTelemetry SDK is never loaded and every function here does nothing (logs still go
 // to the console). Nothing personal is recorded: no messages, transcripts or action arguments.
 const { metrics, logs, SeverityNumber } = require('@opentelemetry/api');
-const { version } = require('../package.json');
+const { version } = require('../../../../package.json');
 
 const ENABLED = Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
 const EXPORT_EVERY_MS = 15000;

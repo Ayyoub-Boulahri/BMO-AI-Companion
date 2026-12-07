@@ -1,6 +1,6 @@
 # BMO's voice tools: faster-whisper (speech-to-text) and edge-tts (text-to-speech).
 # The container just idles; the app runs the tools in it with `docker exec`
-# (see src/voice/stt.js and tts.js). src/voice is mounted at /app by docker-compose.yml.
+# (see src/main/features/voice/stt.js and tts.js). That folder is mounted at /app by docker-compose.yml.
 FROM python:3.12-slim
 
 # PyAV 19 dropped an argument faster-whisper uses, hence av<19.

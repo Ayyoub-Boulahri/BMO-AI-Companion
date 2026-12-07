@@ -248,7 +248,7 @@ export function createModules({ face, sfx, bmoSays, ask, turn, history, userName
     setTimeout(() => { if (!player.playing) screen.classList.remove('dancing'); }, ms);
   }
 
-  // ---------- computer (src/modules/pc.js in main) ----------
+  // ---------- computer (src/main/features/pc in main) ----------
 
   const PC_CARD_MS = 6000;
   let pcTimer = null;

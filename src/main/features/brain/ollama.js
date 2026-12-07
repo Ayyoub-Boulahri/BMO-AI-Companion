@@ -1,8 +1,8 @@
 // Ollama client — runs in the Electron MAIN process (Node fetch, no CORS issues).
-// The renderer talks to it through IPC (see main.js + preload.js).
+// The renderer talks to it through IPC (see ./ipc.js + src/preload).
 
-const settings = require('../settings');
-const telemetry = require('../telemetry');
+const settings = require('../../settings');
+const telemetry = require('../monitoring/telemetry');
 
 const BASE = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
 

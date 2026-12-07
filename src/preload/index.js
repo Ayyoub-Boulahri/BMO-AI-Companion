@@ -98,7 +98,7 @@ contextBridge.exposeInMainWorld('bmo', {
   },
 
   alerts: {
-    /** Alerts from the monitoring stack: fn({ firing: [alert], resolved: [alert] }), see src/modules/alerts.js. */
+    /** Alerts from the monitoring stack: fn({ firing: [alert], resolved: [alert] }), see src/main/features/monitoring/alerts.js. */
     onUpdate: (fn) => ipcRenderer.on('alerts:update', (_e, update) => fn(update)),
   },
 

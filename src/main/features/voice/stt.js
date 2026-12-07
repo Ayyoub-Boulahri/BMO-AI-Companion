@@ -7,7 +7,7 @@ const path = require('path');
 
 const SERVER = path.join(__dirname, 'stt_server.py');
 const MODEL = process.env.BMO_STT_MODEL || 'small.en';
-// Set by docker/bmo.sh / bmo.ps1: run the worker inside that container (src/voice is mounted at /app).
+// Set by docker/bmo.sh / bmo.ps1: run the worker inside that container (this folder is mounted at /app).
 const CONTAINER = process.env.BMO_VOICE_CONTAINER;
 
 function findPython() {

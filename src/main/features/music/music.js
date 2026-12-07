@@ -1,5 +1,5 @@
 // Music (runs in MAIN): finds a song in the local music folder, else a Deezer 30s preview.
-// Audio reaches the renderer through the bmo-media:// protocol (see main.js), so the
+// Audio reaches the renderer through the bmo-media:// protocol (see features/music/ipc.js), so the
 // renderer never needs file paths or cross-origin URLs.
 const fs = require('fs');
 const os = require('os');

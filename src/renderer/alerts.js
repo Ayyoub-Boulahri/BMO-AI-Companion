@@ -1,4 +1,4 @@
-// Alerts from the monitoring stack (main: src/modules/alerts.js): BMO says what's wrong with
+// Alerts from the monitoring stack (main: src/main/features/monitoring/alerts.js): BMO says what's wrong with
 // the computer and how to fix it, then says so again when it's fixed. Alerts wait for a quiet
 // moment; critical ones only wait for BMO to finish what it's saying (main has already brought
 // the window back from the tray).
