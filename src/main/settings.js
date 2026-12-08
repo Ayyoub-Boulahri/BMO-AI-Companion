@@ -11,6 +11,7 @@ const DEFAULTS = {
   voice: process.env.BMO_VOICE || 'en-GB-MaisieNeural',
   rate: Number.isFinite(envRate) ? envRate : 25, // speech speed, percent
   closeToTray: true, // closing the window hides BMO in the tray
+  alerts: true, // BMO says when something is wrong (disk, battery, heat, its brain, voice, ears...)
 };
 
 // Edge voices offered in the settings panel (any other Edge voice works through BMO_VOICE).
@@ -30,6 +31,7 @@ const RULES = {
   voice: (v) => typeof v === 'string' && /^[a-z]{2,3}-[A-Z]{2}-\w+Neural$/.test(v),
   rate: (v) => Number.isInteger(v) && v >= -50 && v <= 100,
   closeToTray: (v) => typeof v === 'boolean',
+  alerts: (v) => typeof v === 'boolean',
 };
 
 let file = null;

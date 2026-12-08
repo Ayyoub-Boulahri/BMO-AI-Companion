@@ -1,5 +1,5 @@
 # Unit tests for alerts.yml: checks when alerts fire and the exact sentences BMO says.
-# Run: docker run --rm -v "$PWD/monitoring:/m:ro" --entrypoint promtool \
+# Run: docker run --rm -v "$PWD/infra/monitoring:/m:ro" --entrypoint promtool \
 #        prom/prometheus:v3.16.0 test rules /m/alerts_test.yml
 rule_files: [alerts.yml]
 evaluation_interval: 1m
@@ -74,3 +74,147 @@ tests:
               summary: "BMO's voice keeps failing."
               fix: "Check the internet connection. If it is fine, the voice needs an update: rebuild the voice container."
               resolved: "BMO's voice works again."
+
+  - name: ears failures say BMO can still read
+    interval: 1m
+    input_series:
+      - series: 'bmo_voice_duration_seconds_count{kind="stt", outcome="error"}'
+        values: "0 1 2 3 4 5"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BmoVoiceFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: stt }
+            exp_annotations:
+              summary: "BMO's ears keep failing: BMO can't understand what you say."
+              fix: "Check the microphone, then restart BMO. You can still type to BMO."
+              resolved: "BMO's ears work again."
+
+  - name: Ollama down for a minute
+    interval: 1m
+    input_series:
+      - series: 'bmo_ollama_up{job="bmo"}'
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OllamaDown
+        exp_alerts: [] # just went down
+      - eval_time: 4m
+        alertname: OllamaDown
+        exp_alerts:
+          - exp_labels: { severity: critical, affects_bmo: "yes", job: bmo }
+            exp_annotations:
+              summary: "BMO's brain is not answering: Ollama is not running."
+              fix: "Start BMO again with bmo.sh start, or check that the bmo-ollama container is running."
+              resolved: "BMO's brain is back!"
+
+  - name: no model installed
+    interval: 1m
+    input_series:
+      - series: 'bmo_ollama_model_ready{job="bmo"}'
+        values: "0x3"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ModelMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, affects_bmo: "yes", job: bmo }
+            exp_annotations:
+              summary: "BMO's brain has no model to think with."
+              fix: "Install one with ollama pull qwen3:14b, or llama3.1:8b on a computer without a big graphics card."
+              resolved: "BMO has a brain model again."
+
+  - name: model partly on the CPU
+    interval: 1m
+    input_series:
+      - series: 'bmo_llm_model_vram_ratio{job="bmo", model="qwen3:14b"}'
+        values: "1 1 0.625x8"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ModelOnCpu
+        exp_alerts: [] # needs 2 minutes
+      - eval_time: 5m
+        alertname: ModelOnCpu
+        exp_alerts:
+          - exp_labels: { severity: warning, affects_bmo: "yes", job: bmo, model: "qwen3:14b" }
+            exp_annotations:
+              summary: "Only 62.5% of BMO's brain fits in the graphics card memory, so the rest runs on the processor and BMO is slow."
+              fix: "Close games or apps that use the graphics card, or pick a smaller model in BMO's settings."
+              resolved: "BMO's brain fits in the graphics card again."
+
+  - name: hot graphics card
+    interval: 1m
+    input_series:
+      - series: 'bmo_gpu_temperature_celsius{job="bmo"}'
+        values: "88x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GpuTooHot
+        exp_alerts:
+          - exp_labels: { severity: warning, job: bmo }
+            exp_annotations:
+              summary: "The graphics card is very hot: 88 degrees."
+              fix: "Make sure the air vents are not blocked, and give it a break from games or heavy AI work."
+              resolved: "The graphics card has cooled down."
+
+  - name: graphics card memory full
+    interval: 1m
+    input_series:
+      - series: 'bmo_gpu_memory_utilization_ratio{job="bmo"}'
+        values: "0.97x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: GpuMemoryFull
+        exp_alerts:
+          - exp_labels: { severity: warning, job: bmo }
+            exp_annotations:
+              summary: "The graphics card memory is 97% full."
+              fix: "Close games, video editors or other AI apps you are not using, or BMO may get slow."
+              resolved: "The graphics card memory is fine again."
+
+  - name: web search failing
+    interval: 1m
+    input_series:
+      - series: 'bmo_web_lookups_total{outcome="error"}'
+        values: "0 1 2 3 3 3"
+      - series: 'bmo_web_lookups_total{outcome="ok"}'
+        values: "0 5 10 15 20 25" # successes don't hide the errors
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WebSearchFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "BMO can't look things up on the internet."
+              fix: "Check the internet connection. If it works, the search site may be blocking BMO for a while: try again later."
+              resolved: "BMO can search the web again."
+
+  - name: tools failing, refused calls don't count
+    interval: 1m
+    input_series:
+      - series: 'bmo_tools_calls_total{tool="open", outcome="failed"}'
+        values: "0 2 4 6 6"
+      - series: 'bmo_tools_calls_total{tool="find_file", outcome="ok"}'
+        values: "0 1 1 1 1"
+      - series: 'bmo_tools_calls_total{tool="play_music", outcome="refused"}'
+        values: "0 5 10 20 30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BmoToolsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Many of BMO's actions failed in the last 15 minutes."
+              fix: "Open the chat log with Control H to see what went wrong. Restarting BMO can help."
+              resolved: "BMO's actions work again."
+
+  - name: a few failed tools among many good ones is fine
+    interval: 1m
+    input_series:
+      - series: 'bmo_tools_calls_total{tool="open", outcome="failed"}'
+        values: "0 2 4 6 6"
+      - series: 'bmo_tools_calls_total{tool="find_file", outcome="ok"}'
+        values: "0 5 10 20 30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BmoToolsFailing
+        exp_alerts: []

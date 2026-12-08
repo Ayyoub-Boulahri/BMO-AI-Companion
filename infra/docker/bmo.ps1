@@ -67,6 +67,7 @@ function Get-BmoProcess {
 
 function Set-AppEnv {
   $env:OLLAMA_HOST = 'http://127.0.0.1:11434'
+  $env:BMO_DOCKER = '1' # the alerts then point at the containers
   if ($Config.BMO_STT_MODEL) { $env:BMO_STT_MODEL = $Config.BMO_STT_MODEL }
   if ($Voice) { $env:BMO_VOICE_CONTAINER = 'bmo-voice' }
   if ($WithMonitoring) {

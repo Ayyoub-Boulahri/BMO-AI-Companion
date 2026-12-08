@@ -286,6 +286,7 @@ async function askTools(t, note) {
   let parser;
   let shown = 0; // characters of the last round already shown
   let checked = false; // the answer was sent back once because it claimed something no tool did
+  let toolRounds = 0; // rounds that called tools (for the dashboard)
   // tools of BMO's previous answer: "that's the copy BMO made" talks about them, not a new claim
   const earlierTools = (chat.history.findLast((m) => m.role === 'bmo')?.tools || [])
     .flatMap((m) => m.tool_calls?.map((c) => c.function.name) || []);
@@ -355,6 +356,7 @@ async function askTools(t, note) {
         // "Let me look that up..." and no tool: once, run it now (the answer follows what is already shown).
         if (promise) {
           console.info('[BMO] answer promises a tool it did not call: checking again');
+          window.bmo.monitoring?.selfCheck('promise');
           recheck('You said BMO will check or do it, but you called no tool. Call the tool now, then give the answer. '
             + 'Do not repeat what you already said. If no tool can do it, say so honestly.', `[EMOTION:${emotion}] ${text.slice(0, promise.end)}`);
           continue;
@@ -365,6 +367,7 @@ async function askTools(t, note) {
       const missing = userText && !checked ? missingTools(answer.text, [...done, ...ctx.later.map((a) => a.name), ...earlierTools]) : [];
       if (missing.length) { // claimed without the tool: once, ask the model to do it or say it honestly
         console.info('[BMO] answer claims', missing, 'without a tool: checking again');
+        window.bmo.monitoring?.selfCheck('claim');
         recheck(`Your answer says "${missing.join('", "')}", but no tool did that. If your friend asked for it, call the tool now `
           + 'and then answer again. If BMO cannot do it, answer again and say so honestly. Start with an emotion tag.');
         continue;
@@ -378,6 +381,7 @@ async function askTools(t, note) {
     }
 
     // Tool round: run the calls in order, give the results back, ask again.
+    toolRounds++;
     messages.push({ role: 'assistant', content: res.content, tool_calls: calls });
     current = { abort() {} }; // busy (no idle comments, pokes) while the tools run
     if (!stream) face.setEmotion('thinking');
@@ -395,6 +399,7 @@ async function askTools(t, note) {
     }
   }
 
+  if (userText) window.bmo.monitoring?.rounds(toolRounds);
   // The last round's full text (the stream may hold back a tag or a stage direction).
   const final = parser.finish();
   const rest = final.text.slice(shown);

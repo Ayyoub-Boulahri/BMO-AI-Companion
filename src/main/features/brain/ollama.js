@@ -155,4 +155,22 @@ async function streamChat({ messages, tools, signal, onDelta }, run) {
 /** Forget the picked model (the settings changed): the next call picks again. */
 function reset() { cachedModel = null; capsCache.clear(); }
 
-module.exports = { status, chat, listModels, reset, BASE };
+/**
+ * For the alerts (monitoring/health.js): is Ollama up, is a model BMO can use installed, and how
+ * much of the loaded model sits in GPU memory (vram < 1: the GPU is full, part runs on the CPU, slow).
+ * -> { up, modelReady, model, error?, loaded?, vram? }
+ */
+async function health() {
+  const s = await status();
+  if (!s.ok && !s.models) return { up: false, modelReady: false, error: s.error };
+  const out = { up: true, modelReady: s.ok, model: s.ok ? s.model : null, ...(s.ok ? {} : { error: s.error }) };
+  try {
+    const res = await fetch(`${BASE}/api/ps`, { signal: AbortSignal.timeout(3000) });
+    const { models = [] } = res.ok ? await res.json() : {};
+    const loaded = models.find((m) => m.name === out.model || m.model === out.model);
+    if (loaded?.size > 0) Object.assign(out, { loaded: loaded.name, vram: +(Math.min(1, (loaded.size_vram || 0) / loaded.size)).toFixed(3) });
+  } catch { /* older Ollama: no /api/ps */ }
+  return out;
+}
+
+module.exports = { status, health, chat, listModels, reset, BASE };

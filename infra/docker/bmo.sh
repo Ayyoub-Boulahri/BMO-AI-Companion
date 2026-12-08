@@ -59,6 +59,7 @@ wait_ollama() {
 
 app_env() {
   export OLLAMA_HOST=http://127.0.0.1:11434
+  export BMO_DOCKER=1 # the alerts then point at the containers
   if [ "$BMO_VOICE" = 1 ]; then export BMO_VOICE_CONTAINER=bmo-voice; fi
   if [ "$BMO_MONITORING" = 1 ]; then
     export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318

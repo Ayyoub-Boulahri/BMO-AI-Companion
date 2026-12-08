@@ -67,7 +67,8 @@ async function status() {
   // disk
   try {
     const s = fs.statfsSync(HOME);
-    out.disk = { freeGb: Math.round((s.bavail * s.bsize) / 2 ** 30), totalGb: Math.round((s.blocks * s.bsize) / 2 ** 30) };
+    const free = (s.bavail * s.bsize) / 2 ** 30;
+    out.disk = { freeGb: free < 10 ? +free.toFixed(1) : Math.round(free), totalGb: Math.round((s.blocks * s.bsize) / 2 ** 30) }; // 2.4 GB matters when it's nearly full
   } catch { /* old Node */ }
   // NVIDIA GPU
   const gpu = await run('nvidia-smi', ['--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], 3000).catch(() => '');

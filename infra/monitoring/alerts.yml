@@ -11,6 +11,8 @@
 #   labels.affects_bmo    "yes" when BMO's brain itself is struggling: BMO says the text as
 #                         written instead of asking the (slow or failing) AI to word it
 # keep_firing_for stops BMO from talking again when a value hovers around the threshold.
+# Without the monitoring stack, BMO checks the same things itself:
+# src/main/features/monitoring/local-alerts.js (keep the sentences in step).
 groups:
   - name: computer
     rules:
@@ -53,8 +55,56 @@ groups:
           fix: "Make sure the air vents are not blocked, and give it a break from heavy apps or games."
           resolved: "The computer has cooled down."
 
+      - alert: GpuTooHot
+        expr: bmo_gpu_temperature_celsius > 85
+        for: 2m
+        keep_firing_for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The graphics card is very hot: {{ $value }} degrees."
+          fix: "Make sure the air vents are not blocked, and give it a break from games or heavy AI work."
+          resolved: "The graphics card has cooled down."
+
+      - alert: GpuMemoryFull
+        expr: bmo_gpu_memory_utilization_ratio > 0.95
+        for: 5m
+        keep_firing_for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The graphics card memory is {{ $value | humanizePercentage }} full."
+          fix: "Close games, video editors or other AI apps you are not using, or BMO may get slow."
+          resolved: "The graphics card memory is fine again."
+
   - name: bmo
     rules:
+      - alert: OllamaDown
+        expr: bmo_ollama_up == 0
+        for: 1m
+        labels: { severity: critical, affects_bmo: "yes" }
+        annotations:
+          summary: "BMO's brain is not answering: Ollama is not running."
+          fix: "Start BMO again with bmo.sh start, or check that the bmo-ollama container is running."
+          resolved: "BMO's brain is back!"
+
+      - alert: ModelMissing
+        expr: bmo_ollama_model_ready == 0
+        labels: { severity: critical, affects_bmo: "yes" }
+        annotations:
+          summary: "BMO's brain has no model to think with."
+          fix: "Install one with ollama pull qwen3:14b, or llama3.1:8b on a computer without a big graphics card."
+          resolved: "BMO has a brain model again."
+
+      # Only sent when there is an NVIDIA GPU (on CPU-only computers the model is never in GPU memory).
+      - alert: ModelOnCpu
+        expr: bmo_llm_model_vram_ratio < 0.9
+        for: 2m
+        keep_firing_for: 5m
+        labels: { severity: warning, affects_bmo: "yes" }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of BMO's brain fits in the graphics card memory, so the rest runs on the processor and BMO is slow."
+          fix: "Close games or apps that use the graphics card, or pick a smaller model in BMO's settings."
+          resolved: "BMO's brain fits in the graphics card again."
+
       - alert: BmoRepliesSlow
         expr: histogram_quantile(0.9, sum by (le) (rate(bmo_llm_time_to_first_token_seconds_bucket[10m]))) > 15
         for: 10m
@@ -76,6 +126,28 @@ groups:
         expr: sum by (kind) (increase(bmo_voice_duration_seconds_count{outcome="error"}[10m])) >= 3
         labels: { severity: warning }
         annotations:
-          summary: "{{ if eq $labels.kind \"tts\" }}BMO's voice keeps failing.{{ else }}BMO's ears keep failing.{{ end }}"
-          fix: "{{ if eq $labels.kind \"tts\" }}Check the internet connection. If it is fine, the voice needs an update: rebuild the voice container.{{ else }}Check the microphone, then restart BMO.{{ end }}"
+          summary: "{{ if eq $labels.kind \"tts\" }}BMO's voice keeps failing.{{ else }}BMO's ears keep failing: BMO can't understand what you say.{{ end }}"
+          fix: "{{ if eq $labels.kind \"tts\" }}Check the internet connection. If it is fine, the voice needs an update: rebuild the voice container.{{ else }}Check the microphone, then restart BMO. You can still type to BMO.{{ end }}"
           resolved: "{{ if eq $labels.kind \"tts\" }}BMO's voice works again.{{ else }}BMO's ears work again.{{ end }}"
+
+      - alert: WebSearchFailing
+        expr: sum(increase(bmo_web_lookups_total{outcome="error"}[15m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "BMO can't look things up on the internet."
+          fix: "Check the internet connection. If it works, the search site may be blocking BMO for a while: try again later."
+          resolved: "BMO can search the web again."
+
+      # Tool calling: at least 5 failed actions in 15 minutes, and more than half of them
+      # (refused ones, that nobody asked for, don't count).
+      - alert: BmoToolsFailing
+        expr: |
+          sum(increase(bmo_tools_calls_total{outcome=~"failed|error"}[15m])) >= 5
+          and
+          sum(increase(bmo_tools_calls_total{outcome=~"failed|error"}[15m]))
+            > 0.5 * sum(increase(bmo_tools_calls_total{outcome!="refused"}[15m]))
+        labels: { severity: warning }
+        annotations:
+          summary: "Many of BMO's actions failed in the last 15 minutes."
+          fix: "Open the chat log with Control H to see what went wrong. Restarting BMO can help."
+          resolved: "BMO's actions work again."

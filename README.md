@@ -151,10 +151,20 @@ Click the screen to poke BMO. Closing the window keeps BMO in the system tray, s
 
 ## Monitoring and alerts
 
-Optional. Install with `--monitoring`, or start once with `infra/docker/bmo.sh start --monitoring`. This adds Grafana, Prometheus, Alertmanager, Loki and an OpenTelemetry Collector (about 1.5 GB of disk, 400 MB of RAM).
+**BMO warns you even without Docker.** Every 30 seconds it checks the computer and its own brain, and says what's wrong and how to fix it, then again when it's fixed:
 
-- **Dashboard** at http://localhost:3030 (`infra/docker/bmo.sh dashboard`, or right-click the BMO app-menu entry > Open dashboard; on Windows, the BMO Dashboard shortcut): time to first word, tokens per second, model loading, voice timings, PC actions, logs, and the computer's disk, memory, CPU, battery and temperature.
-- **BMO says alerts out loud**, with how to fix them, and again when they're fixed: low disk, memory over 90%, low battery, a hot CPU, slow or failing replies, failing voice. Critical ones bring BMO out of the tray. Silence one at http://localhost:9093. The rules (and what BMO says) are in [`infra/monitoring/alerts.yml`](infra/monitoring/alerts.yml). Try it with `infra/docker/bmo.sh test-alert`.
+| | BMO warns when |
+|---|---|
+| Brain | Ollama stops answering (1 min), no model is installed, the model doesn't fit in the graphics card memory (part runs on the CPU), replies are slow (over 15 s) or keep failing |
+| Voice, ears, web, tools | the voice or speech recognition fails 3 times in 10 min, web search fails 3 times in 15 min, more than half of BMO's actions fail (at least 5 in 15 min) |
+| Computer | disk under 3 GB, memory over 90%, battery under 15% and unplugged, CPU over 90 °C, graphics card over 85 °C or its memory over 95% full |
+
+Critical ones (disk, battery, Ollama down, no model) bring BMO out of the tray. A symptom isn't told while its cause is (no "slow replies" while memory is full). Turn the warnings off in the settings.
+
+The full monitoring stack is optional. Install with `--monitoring`, or start once with `infra/docker/bmo.sh start --monitoring`. This adds Grafana, Prometheus, Alertmanager, Loki and an OpenTelemetry Collector (about 1.5 GB of disk, 400 MB of RAM).
+
+- **Dashboard** at http://localhost:3030 (`infra/docker/bmo.sh dashboard`, or right-click the BMO app-menu entry > Open dashboard; on Windows, the BMO Dashboard shortcut): time to first word, tokens per second, model loading, voice timings, tool calls (which tools ran, failed or were refused, self-checks, rounds per answer), web answers, Ollama status, how much of the model is in GPU memory, PC actions, logs, and the computer's disk, memory, CPU, battery, CPU and GPU temperature and GPU memory.
+- **The same alerts go through Prometheus and Alertmanager** instead of BMO's own checks, so you also see them on the dashboard and can silence one at http://localhost:9093. The rules (and what BMO says) are in [`infra/monitoring/alerts.yml`](infra/monitoring/alerts.yml), tested by `alerts_test.yml`. Try it with `infra/docker/bmo.sh test-alert`.
 
 BMO only sends timings, counts and errors, never what you say. Without monitoring, nothing is collected.
 

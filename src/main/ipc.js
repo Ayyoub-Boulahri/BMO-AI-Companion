@@ -36,7 +36,7 @@ function register() {
   ipcMain.on('app:show', window.showWindow);
 
   const ctx = { ipcMain, str, safe, window };
-  for (const feature of ['brain', 'voice', 'weather', 'music', 'pc', 'web']) {
+  for (const feature of ['brain', 'voice', 'weather', 'music', 'pc', 'web', 'monitoring']) {
     require(`./features/${feature}/ipc`).register(ctx);
   }
 }

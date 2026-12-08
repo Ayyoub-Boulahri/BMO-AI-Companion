@@ -18,3 +18,15 @@ inhibit_rules:
     target_matchers: [alertname = BmoRepliesSlow]
   - source_matchers: [alertname = CpuTooHot]
     target_matchers: [alertname = BmoRepliesSlow]
+  - source_matchers: [alertname = ModelOnCpu]
+    target_matchers: [alertname = BmoRepliesSlow]
+  - source_matchers: [alertname = GpuTooHot]
+    target_matchers: [alertname = BmoRepliesSlow]
+  # A full graphics card is told as "BMO's brain doesn't fit" when that is the effect.
+  - source_matchers: [alertname = ModelOnCpu]
+    target_matchers: [alertname = GpuMemoryFull]
+  # Ollama down explains everything else about BMO's brain.
+  - source_matchers: [alertname = OllamaDown]
+    target_matchers: ['alertname =~ "ModelMissing|ModelOnCpu|BmoRepliesSlow|BmoRepliesFailing"']
+  - source_matchers: [alertname = ModelMissing]
+    target_matchers: ['alertname =~ "BmoRepliesSlow|BmoRepliesFailing"']
