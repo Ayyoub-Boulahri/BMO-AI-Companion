@@ -33,6 +33,7 @@ function cleanText(t) {
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, '') // # headings
     .replace(/^[ \t]*[*•][ \t]+/gm, '- ') // * bullets
     .replace(/`|<<<|>>>/g, '') // code marks, and the markers around data BMO read
+    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '') // emojis (qwen adds them; the screen and the voice can't)
     .replace(/\bWeb search results for "[^"\n]{0,200}":?\s*/g, '') // the header of what BMO looked up
     .replace(/\*[^*\n]{1,40}\*/g, '') // *stage directions*
     .replace(/\[BMO\b[^\]]{0,200}\]/g, '') // [BMO writes "hello" in the file] (pretend actions)

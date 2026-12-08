@@ -3,6 +3,7 @@
 // pc:notes | pc:status | pc:clipboardRead | pc:clipboardWrite text
 // pc:close name really  (really=false only counts the windows, for BMO's "close it?" question)
 // pc:create 'file'|'folder' where name text -> a new file/folder in any folder of home (never overwrites)
+// pc:copy file folder -> a copy of the file in that folder (never overwrites)
 // pc:find query | pc:read name | pc:write name text (adds at the end) | pc:openFile name
 // pc:reveal file -> shows a file in the file manager (inside the home folder only)
 const path = require('path');
@@ -28,6 +29,7 @@ function register({ ipcMain, str, safe, window }) {
     if (type === 'folder') return pc.createFolder(str(where, 500), str(name, 80));
     return { ok: false, error: 'unknown type' };
   }));
+  ipcMain.handle('pc:copy', safe('copy', (_e, name, where) => pc.copyFile(str(name, 500), str(where, 500))));
   ipcMain.handle('pc:find', safe('find', (_e, query) => pc.find(str(query, 80))));
   ipcMain.handle('pc:read', safe('read', (_e, name) => pc.readText(str(name, 500))));
   ipcMain.handle('pc:write', safe('write', (_e, name, text) => pc.writeFile(str(name, 500), str(text, 5000))));

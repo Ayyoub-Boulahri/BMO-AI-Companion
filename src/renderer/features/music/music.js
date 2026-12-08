@@ -70,5 +70,33 @@ export function createMusic({ face, sfx, bmoSays, turn }) {
     return tr ? `Music playing now: "${tr.title}"${tr.artist ? ` by ${tr.artist}` : ''}.` : 'No music is playing.';
   }
 
-  return { player, play, sing, context };
+  // Tool calling (see actions.js runTool): results for the model instead of BMO's own error lines.
+  const tools = {
+    async play_music({ query }) {
+      let track = null;
+      try {
+        track = await window.bmo.music.find(String(query || 'any'));
+      } catch (err) {
+        return { ok: false, error: 'the music service is not answering (no internet?)' };
+      }
+      if (!track) return { ok: false, error: `no song found for "${query}"` };
+      if (!(await player.play(track))) return { ok: false, error: 'the song would not play' };
+      return {
+        ok: true,
+        playing: `${track.title}${track.artist ? ` by ${track.artist}` : ''}`,
+        from: track.source === 'deezer' ? 'a 30 second preview from Deezer' : 'the friend\'s music folder',
+      };
+    },
+    stop_music() {
+      const was = player.playing;
+      player.stop();
+      return { ok: true, stopped: was ? 'the music' : 'nothing was playing' };
+    },
+    sing(_args, ctx) {
+      ctx.later.push({ name: 'sing', arg: '' });
+      return { ok: true, note: 'BMO plays its melody right after this reply: write a tiny cute song in the reply' };
+    },
+  };
+
+  return { player, play, sing, context, tools };
 }

@@ -174,6 +174,27 @@ function writeFile(name, text) {
   return { ok: true, kind: 'file', label: `${path.basename(full)} in ${placeOf(full)}`, path: full, created: false };
 }
 
+const COPY_MAX_BYTES = 2 * 1024 ** 3; // copies stay small enough not to fill the disk
+
+/**
+ * Copy a file into a folder (a copy only: the original stays, nothing is overwritten,
+ * a taken name becomes "cv (2).pdf"). Both stay inside the home folder, never hidden folders.
+ * -> { ok, kind:'file', label, path, from }
+ */
+function copyFile(name, where) {
+  const from = resolveFile(name);
+  if (!from) return { ok: false, error: 'file not found' };
+  const stat = fs.statSync(from);
+  if (!stat.isFile()) return { ok: false, error: 'BMO can only copy files, not folders' };
+  if (stat.size > COPY_MAX_BYTES) return { ok: false, error: 'file too big to copy (over 2 GB)' };
+  const target = resolveDir(where);
+  if (!target) return { ok: false, error: 'folder not found', where };
+  const full = path.resolve(target.dir, freeName(target.dir, path.basename(from)));
+  if (!full.startsWith(target.dir + path.sep) || !inHome(full)) return { ok: false, error: 'not allowed' };
+  fs.copyFileSync(from, full, fs.constants.COPYFILE_EXCL);
+  return { ok: true, kind: 'file', label: `${path.basename(full)} in ${target.label}`, path: full, from };
+}
+
 /** Open a file with its default app (documents, pictures, music...; never programs or scripts). */
 async function openFile(name) {
   const full = resolveFile(name);
@@ -215,4 +236,4 @@ function files(query) {
   };
 }
 
-module.exports = { createFile, createFolder, find, findFiles, readText, writeFile, openFile, files, resolveDir, CREATE_IN };
+module.exports = { createFile, createFolder, copyFile, find, findFiles, readText, writeFile, openFile, files, resolveDir, CREATE_IN };

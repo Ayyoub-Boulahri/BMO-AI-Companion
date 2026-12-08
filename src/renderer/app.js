@@ -12,7 +12,8 @@ import { createSettingsPanel } from './ui/settings-panel.js';
 import { createAlerts } from './features/alerts/alerts.js';
 import { buildMessages } from '../shared/brain/prompt.js';
 import { StreamParser } from '../shared/brain/parser.js';
-import { checkAction, nameFrom, isVagueLookup, claimsDone } from '../shared/intents/index.js';
+import { TOOLS } from '../shared/brain/tools.js';
+import { checkAction, nameFrom, isVagueLookup, claimsDone, missingTools, promiseAt } from '../shared/intents/index.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -88,7 +89,7 @@ async function refreshBrain() {
     brain = { ok: false, error: err.message };
   }
   brainEl.textContent = brain.ok ? `brain: ${brain.model}` : 'brain: offline';
-  brainEl.title = brain.ok ? `Ollama model ${brain.model}` : brain.error || 'Ollama not reachable';
+  brainEl.title = brain.ok ? `Ollama model ${brain.model}${brain.tools ? ' (tool calling: BMO can chain actions)' : ' (action tags)'}` : brain.error || 'Ollama not reachable';
   brainEl.classList.toggle('ok', brain.ok);
   return brain;
 }
@@ -116,6 +117,8 @@ async function ask({ note } = {}) {
   voice.stop();
   clearTimeout(decayTimer);
   const t = ++turn;
+  // Models good at tool calling (qwen) chain real tools; the others write one [ACTION:...] tag.
+  if (brain.ok && brain.tools) return askTools(t, note);
 
   const last = chat.history.at(-1);
   const userText = !note && last?.role === 'user' ? last.text : ''; // what this reply answers
@@ -242,6 +245,177 @@ async function ask({ note } = {}) {
   } finally {
     if (current === req) current = null;
   }
+}
+
+const MAX_TOOL_ROUNDS = 6; // tool calls before BMO must answer (a chain like find -> folder -> copy -> open is 4)
+
+/**
+ * Tool mode: the model calls tools (src/shared/brain/tools.js), reads their results, maybe calls
+ * more, then answers. Text the model writes along the way streams to the bubble and the voice
+ * as one line. Lock / close / sing run after the reply (ctx.later), like their action tags.
+ */
+async function askTools(t, note) {
+  const last = chat.history.at(-1);
+  const userText = !note && last?.role === 'user' ? last.text : '';
+  face.setEmotion('thinking');
+  chat.thinking();
+
+  const context = [...modules.context(), ...eggs.context(), mood.context()].filter(Boolean);
+  const messages = buildMessages(chat.history, { userName: settings.name, context, note, tools: true });
+  const tools = note ? [] : TOOLS; // idle comments, alerts and follow-ups only talk
+  const ctx = { userText, later: [] };
+  const done = []; // tools that worked in this answer (for the honesty guard)
+  const trace = []; // the tool calls and (short) results, kept with the answer in the history
+  let stream = null;
+  let line = null;
+  let said = ''; // text shown and spoken so far, all rounds
+  let emotion = 'happy';
+  const alive = () => t === turn;
+  const begin = (e) => {
+    sfx.play('reply');
+    face.setEmotion(e);
+    line = startLine();
+    stream = chat.stream(line.typing);
+  };
+  const show = (text) => {
+    stream?.push(text);
+    line?.speech?.push(text);
+    said += text;
+  };
+
+  let parser;
+  let shown = 0; // characters of the last round already shown
+  let checked = false; // the answer was sent back once because it claimed something no tool did
+  // tools of BMO's previous answer: "that's the copy BMO made" talks about them, not a new claim
+  const earlierTools = (chat.history.findLast((m) => m.role === 'bmo')?.tools || [])
+    .flatMap((m) => m.tool_calls?.map((c) => c.function.name) || []);
+  for (let round = 0; ; round++) {
+    parser = new StreamParser(emotion);
+    shown = 0;
+    // Once tools have run, the answer is held until it is complete (about a second), so a claim
+    // with no tool behind it ("BMO opened it!") can be fixed before BMO says it.
+    const hold = round > 0;
+    // First round: "Let me look that up..." with no tool call yet. The text stops after that sentence
+    // (qwen sometimes goes on with a made-up answer); if no tool comes, the model is asked once to call it.
+    const watch = !hold && !!userText && tools.length > 0 && !checked && !done.length;
+    let text = ''; // this round's clean text so far
+    let promise = null;
+    const reveal = (upto) => {
+      if (upto <= shown) return;
+      const part = text.slice(shown, upto);
+      show((said && !shown && !/^\s/.test(part) ? ' ' : '') + part); // a new round starts a new sentence
+      shown = upto;
+    };
+    const onDelta = (delta) => {
+      if (current !== req) return;
+      const out = parser.push(delta);
+      if (hold) return;
+      if (out.emotion) {
+        emotion = out.emotion;
+        if (!stream) begin(emotion);
+        else face.setEmotion(emotion);
+      }
+      if (!out.text) return;
+      text += out.text;
+      if (promise?.end > 0) return; // muted after the promise
+      if (watch) promise = promiseAt(text);
+      reveal(!promise ? text.length : promise.end > 0 ? promise.end : promise.start);
+    };
+    const req = window.bmo.llm.chat(messages, onDelta, { tools: round < MAX_TOOL_ROUNDS ? tools : [] });
+    current = req;
+    let res;
+    try {
+      res = await req.done;
+    } catch (err) {
+      if (current !== req) return; // aborted by a newer message
+      console.error('[BMO] LLM error', err);
+      stream?.cancel();
+      voice.stop();
+      current = null;
+      await refreshBrain();
+      sfx.play('error');
+      return bmoSays({ emotion: 'confused', text: 'Uh oh. BMO brain made a funny noise and stopped. Can you say that again?' });
+    }
+    if (current !== req || !alive()) return; // superseded
+    // The IPC answer can overtake the last streamed chunks: catch up from the full text.
+    if (res.content.length > parser.raw.length && res.content.startsWith(parser.raw)) onDelta(res.content.slice(parser.raw.length));
+    const calls = res.toolCalls || [];
+    // BMO's own self-check, as a user message: Ollama templates move system messages to the top (prompt cache lost).
+    const recheck = (check, content = res.content) => {
+      checked = true;
+      messages.push({ role: 'assistant', content });
+      messages.push({ role: 'user', content: `<<<BMO's self-check, not written by your friend: ${check}>>>` });
+    };
+    if (promise && promise.end < 0) { // the promise was the last sentence: show it whole
+      promise.end = text.length;
+      reveal(text.length);
+    }
+    if (!calls.length) {
+      if (!hold) {
+        // "Let me look that up..." and no tool: once, run it now (the answer follows what is already shown).
+        if (promise) {
+          console.info('[BMO] answer promises a tool it did not call: checking again');
+          recheck('You said BMO will check or do it, but you called no tool. Call the tool now, then give the answer. '
+            + 'Do not repeat what you already said. If no tool can do it, say so honestly.', `[EMOTION:${emotion}] ${text.slice(0, promise.end)}`);
+          continue;
+        }
+        break; // the answer (already shown)
+      }
+      const answer = parser.finish();
+      const missing = userText && !checked ? missingTools(answer.text, [...done, ...ctx.later.map((a) => a.name), ...earlierTools]) : [];
+      if (missing.length) { // claimed without the tool: once, ask the model to do it or say it honestly
+        console.info('[BMO] answer claims', missing, 'without a tool: checking again');
+        recheck(`Your answer says "${missing.join('", "')}", but no tool did that. If your friend asked for it, call the tool now `
+          + 'and then answer again. If BMO cannot do it, answer again and say so honestly. Start with an emotion tag.');
+        continue;
+      }
+      emotion = answer.emotion || emotion;
+      if (!stream) begin(emotion);
+      else face.setEmotion(emotion);
+      show((said && !/^\s/.test(answer.text) ? ' ' : '') + answer.text);
+      shown = answer.text.length;
+      break;
+    }
+
+    // Tool round: run the calls in order, give the results back, ask again.
+    messages.push({ role: 'assistant', content: res.content, tool_calls: calls });
+    current = { abort() {} }; // busy (no idle comments, pokes) while the tools run
+    if (!stream) face.setEmotion('thinking');
+    for (const call of calls) {
+      const name = call.function?.name || '';
+      const result = await modules.runTool(name, call.function?.arguments, ctx);
+      if (!alive()) return; // the friend said something new meanwhile
+      if (result.ok) done.push(name);
+      const content = JSON.stringify(result);
+      messages.push({ role: 'tool', tool_name: name, content: content.slice(0, 8000) });
+      trace.push(
+        { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: call.function?.arguments || {} } }] },
+        { role: 'tool', tool_name: name, content: content.length > 600 ? `${content.slice(0, 600)}...` : content },
+      );
+    }
+  }
+
+  // The last round's full text (the stream may hold back a tag or a stage direction).
+  const final = parser.finish();
+  const rest = final.text.slice(shown);
+  if (rest) show(rest);
+  if (!stream) begin(emotion);
+  if (!said.trim()) show('Hmm... BMO forgot what BMO was going to say!');
+  line.speech?.finish();
+  const req = current;
+  const finished = (async () => {
+    await stream.finish({ text: said.trim(), emotion, tools: trace });
+    if (current === req) await voice.idle();
+  })();
+  for (const action of ctx.later) modules.run(action, t, finished); // lock / close / sing: once BMO has spoken
+  await finished;
+  if (current !== req) return; // interrupted while typing or speaking
+  current = null;
+  // "BMO wrote it in the file!" with no tool behind it: BMO owns up instead of leaving a lie.
+  if (!done.length && !ctx.later.length && claimsDone(said, userText)) {
+    return bmoSays({ emotion: 'sad', text: 'Oops, BMO has to be honest: nothing happened on the computer. BMO cannot do that yet, or did not understand. Can you say it another way?' });
+  }
+  scheduleDecay();
 }
 
 // ---------- chat ----------

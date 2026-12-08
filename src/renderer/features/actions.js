@@ -8,6 +8,15 @@ import { createAlarms } from './timer/alarms.js';
 import { createFiles } from './files/files.js';
 import { createPc } from './pc/pc.js';
 import { createWeb } from './web/web.js';
+import { NEEDS } from '../../shared/intents/index.js';
+
+// Tools with side effects the friend must have asked for in their own words (the model
+// sometimes adds music to a sad reply or locks the screen on "bye"). Chains of file tools are free.
+// "[path from find_file]", "<path>", "path_from_create_folder", "{{copy.path}}"
+const PLACEHOLDER_RE = /^\s*[[<{].*[\]>}]\s*$|\b(path|result|output|value)[ _](from|of)[ _]|\b(from|of) (the )?(previous|earlier|last) (tool|call|step|result)/i;
+const ASKED_FOR = ['sing', 'play_music', 'set_timer', 'set_alarm', 'screenshot', 'volume', 'lock_screen', 'close_app', 'set_location'];
+// set_location changes the home city for good: only when the friend talks about where they live
+const TOOL_NEEDS = { ...NEEDS, set_location: /\b(live|living|lives|from|home|hometown|moved?|located|my (city|town|place))\b/i };
 
 /**
  * @param {{ face, sfx, bmoSays: (line: {emotion, text}) => Promise<void>,
@@ -41,6 +50,50 @@ export function createActions({ face, sfx, bmoSays, ask, turn, history, userName
   // is one answer. When only the model asked for it, BMO says "let me look" and answers in a
   // second reply. Each returns { note } (facts for the LLM) or { line } (a scripted answer).
   const LOOKS = { ...files.looks, ...pc.looks, ...web.looks };
+
+  // ---------- tool calling: every tool the model may call (src/shared/brain/tools.js) ----------
+  // Look actions become tools too: their facts go back to the model.
+  const lookTool = (name, key) => async (args, ctx) => {
+    const res = await lookUp({ name, arg: String(args[key] ?? '') }, name === 'look_up' ? String(args.question || ctx.userText) : ctx.userText);
+    return res.line ? { ok: false, message: res.line.text } : { ok: true, facts: res.note };
+  };
+  const TOOL_RUN = {
+    ...music.tools,
+    ...weather.tools,
+    ...alarms.tools,
+    ...files.tools,
+    ...pc.tools,
+    look_up: lookTool('look_up', 'question'),
+    list_files: lookTool('list_files', 'folder'),
+    read_file: lookTool('read_file', 'file'),
+    read_notes: lookTool('read_notes'),
+    system_status: lookTool('system_status'),
+    clipboard_read: lookTool('clipboard_read'),
+  };
+
+  /**
+   * Run one tool call from the model -> a JSON-able result for it ({ ok: true, ... } or { ok: false, error }).
+   * @param ctx {{ userText: string, later: {name, arg}[] }} later: actions to run once BMO has spoken
+   */
+  async function runTool(name, args, ctx) {
+    if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+    args = args && typeof args === 'object' ? args : {};
+    console.info('[BMO] tool', name, JSON.stringify(args));
+    if (!Object.hasOwn(TOOL_RUN, name)) return { ok: false, error: `BMO has no tool called ${name}` };
+    // The model called several tools at once and guessed a value it only gets from an earlier
+    // result ("[path from find_file]"): not run, it calls again with the real value.
+    const guessed = Object.values(args).find((v) => typeof v === 'string' && PLACEHOLDER_RE.test(v));
+    if (guessed) return { ok: false, error: `not run: "${guessed}" is not a real value. Call this tool again with the real value from the earlier tool result` };
+    if (ASKED_FOR.includes(name) && !TOOL_NEEDS[name]?.test(ctx.userText || '')) {
+      return { ok: false, error: `not done: your friend did not ask for ${name}` + (name === 'set_location' ? ' (show_weather takes any city)' : '') };
+    }
+    try {
+      return await TOOL_RUN[name](args, ctx);
+    } catch (err) {
+      console.warn('[BMO] tool failed:', name, err);
+      return { ok: false, error: err.message || 'it did not work' };
+    }
+  }
 
   /** Runs a look action; -> { note } | { line } (errors become a line). */
   async function lookUp({ name, arg }, userText) {
@@ -105,6 +158,9 @@ export function createActions({ face, sfx, bmoSays, ask, turn, history, userName
     busy: () => music.player.playing || alarms.ringing || confirm.waiting || (alarms.timer.active && alarms.timer.msLeft < 10000),
 
     stopRinging: alarms.stopRinging,
+
+    runTool,
+    toolNames: () => Object.keys(TOOL_RUN),
 
     /** Actions whose data BMO can fetch before replying (see LOOKS). */
     canLookUp: (name) => Object.hasOwn(LOOKS, name),
