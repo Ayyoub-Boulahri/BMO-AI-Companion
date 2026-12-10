@@ -13,7 +13,7 @@ import { createAlerts } from './features/alerts/alerts.js';
 import { buildMessages } from '../shared/brain/prompt.js';
 import { StreamParser } from '../shared/brain/parser.js';
 import { TOOLS } from '../shared/brain/tools.js';
-import { checkAction, nameFrom, isVagueLookup, claimsDone, missingTools, promiseAt } from '../shared/intents/index.js';
+import { checkAction, nameFrom, isVagueLookup, claimsDone, missingTools, promiseAt, unfinishedAsk } from '../shared/intents/index.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -265,6 +265,7 @@ async function askTools(t, note) {
   const tools = note ? [] : TOOLS; // idle comments, alerts and follow-ups only talk
   const ctx = { userText, later: [] };
   const done = []; // tools that worked in this answer (for the honesty guard)
+  const tried = []; // every tool called in this answer, worked or not
   const trace = []; // the tool calls and (short) results, kept with the answer in the history
   let stream = null;
   let line = null;
@@ -372,6 +373,16 @@ async function askTools(t, note) {
           + 'and then answer again. If BMO cannot do it, answer again and say so honestly. Start with an emotion tag.');
         continue;
       }
+      // "search X and put it in a file": qwen often stops after the search. Once, ask for the rest.
+      const left = userText && !checked ? unfinishedAsk(userText, tried) : null;
+      if (left) {
+        console.info('[BMO] answer skips part of the request:', left);
+        window.bmo.monitoring?.selfCheck('unfinished');
+        recheck(`Your friend also asked: "${left}", and no tool did it yet. Call the tool for it now (like create_file with the `
+          + 'names or results you just found as its text), then give your whole answer again (your friend has not seen it yet), saying '
+          + 'where BMO saved it. Start with an emotion tag.');
+        continue;
+      }
       emotion = answer.emotion || emotion;
       if (!stream) begin(emotion);
       else face.setEmotion(emotion);
@@ -389,6 +400,7 @@ async function askTools(t, note) {
       const name = call.function?.name || '';
       const result = await modules.runTool(name, call.function?.arguments, ctx);
       if (!alive()) return; // the friend said something new meanwhile
+      tried.push(name);
       if (result.ok) done.push(name);
       const content = JSON.stringify(result);
       messages.push({ role: 'tool', tool_name: name, content: content.slice(0, 8000) });

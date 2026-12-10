@@ -37,7 +37,10 @@ export function promiseAt(text) {
 // ---------- tool mode: what the answer claims vs the tools that really worked ----------
 // [claim in BMO's answer, tools that could have done it]. Lock / close / sing run after the
 // reply, so they count when they were scheduled.
+const FUTURE = String.raw`\b(will|'ll|going to|about to)\s+(now\s+|also\s+|then\s+|quickly\s+|go\s+(and\s+)?)?`;
 const TOOL_CLAIMS = [
+  // promises after the tools ran ("BMO will now create a file called eminem.txt"): the tool should have run
+  [new RegExp(`${FUTURE}(create|make|write|save|put|add|store)\\b[^.!?\\n]*\\b(file|folder|note)`, 'i'), ['create_file', 'create_folder', 'write_file', 'take_note', 'copy_file']],
   [/\b(opened|is opening|opening it|opens it)\b/i, ['open']],
   [/\bcop(ied|ying|ies)\b/i, ['copy_file', 'clipboard_copy']],
   [/\b(created|made|making|creating|makes)\b[^.!?\n]*\b(file|folder)\b/i, ['create_file', 'create_folder', 'write_file', 'copy_file']],
@@ -50,6 +53,17 @@ const TOOL_CLAIMS = [
   [/\b(closed|closing)\b/i, ['close_app']],
   [/\b(turned|set) (the )?volume\b|\bvolume (is )?(up|down|now)\b|\bmuted\b/i, ['volume']],
 ];
+
+// The friend asked to put something in a file ("...and put the names inside a file called eminem.txt").
+const FILE_ASK_RE = /\b(put|save|write|store|add|paste|copy|list)\b[^.!?]*\b(in|into|inside|to|on)\b[^.!?]*\b(file|\w+\.(txt|md))\b|\b(create|make)\b[^.!?]*\b(file|\w+\.(txt|md))\b/i;
+const FILE_TOOLS = ['create_file', 'write_file', 'take_note', 'copy_file'];
+const HOW_TO_RE = /\bhow (do|to|can|would|should)\b|\b(in|with|using) (python|java|c|c\+\+|c#|js|javascript|node|bash|linux|windows|excel)\b/i; // a question about files
+/** Tool mode: a part of the request no tool did yet, like 'put it in a file' (null = all done). */
+export function unfinishedAsk(userText, doneTools) {
+  const m = (userText || '').match(FILE_ASK_RE);
+  if (!m || HOW_TO_RE.test(userText) || doneTools.some((t) => FILE_TOOLS.includes(t))) return null;
+  return m[0].trim();
+}
 
 /** Tool-mode answer -> the claims with no worked tool behind them, like ['opened'] (empty = honest). */
 export function missingTools(replyText, doneTools) {
