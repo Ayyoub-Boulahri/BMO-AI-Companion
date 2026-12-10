@@ -23,17 +23,43 @@ function resolveDir(where) {
   const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
   if (path.isAbsolute(where)) return isDir(where) && inHome(where) ? { dir: where, label: placeOf(path.join(where, 'x')) } : null;
   if (where.includes('/')) {
-    const rel = path.join(HOME, where.replace(/^~\//, ''));
-    if (isDir(rel) && inHome(rel)) return { dir: rel, label: path.relative(HOME, rel) };
+    const dir = walkDown(where.replace(/^~\//, '').split('/').filter(Boolean), isDir);
+    if (dir && inHome(dir)) return { dir, label: path.relative(HOME, dir) };
   }
   const hit = findFiles(where, { max: 1, dirs: true })[0];
   return hit ? { dir: hit.path, label: path.relative(HOME, hit.path) } : null;
 }
 
+/**
+ * "desktop/Calit Test", "Desktop/AU/images", "documents/school": the first part may be a known
+ * folder name (desktop, documents...); every part matches with any upper/lower case. -> the folder, or null.
+ */
+function walkDown(parts, isDir) {
+  if (!parts.length) return null;
+  const known = findFolder(parts[0]);
+  let dir = known && known[1] !== HOME ? known[1] : HOME;
+  for (const part of known && known[1] !== HOME ? parts.slice(1) : parts) {
+    if (part === '.' || part === '..') return null;
+    let next = path.join(dir, part);
+    if (!isDir(next)) {
+      let names = [];
+      try { names = fs.readdirSync(dir); } catch { return null; }
+      const same = names.find((n) => n.toLowerCase() === part.toLowerCase() && isDir(path.join(dir, n)));
+      if (!same) return null;
+      next = path.join(dir, same);
+    }
+    dir = next;
+  }
+  return dir;
+}
+
 /** A new folder, e.g. createFolder('desktop', 'projects'). Refuses a name that already exists. */
+// For the AI (tool calling): how to try again.
+const NOT_FOUND_HINT = 'Use the full path a tool returned (like the path from create_folder), or a known folder (desktop, documents, downloads).';
+
 function createFolder(where, name) {
   const target = resolveDir(where)
-  if (!target) return { ok: false, error: 'folder not found', where }
+  if (!target) return { ok: false, error: 'folder not found', where, hint: NOT_FOUND_HINT }
   const dir = target.dir
   name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').trim().slice(0, 80);
   if (!name) return { ok: false, error: 'empty folder name' }
@@ -47,7 +73,7 @@ function createFolder(where, name) {
 /** A new text file with optional content; a taken name becomes "name (2).txt". */
 function createFile(where, name, text) {
   const target = resolveDir(where)
-  if (!target) return { ok: false, error: 'folder not found', where }
+  if (!target) return { ok: false, error: 'folder not found', where, hint: NOT_FOUND_HINT }
   const dir = target.dir
   name = String(name || '').replace(/[\/\\~:*?"<>|]/g, '').replace(/^\.+/, '').replace(/\s+(\.[a-z0-9]{1,5})$/i, '$1').trim().slice(0, 80);
   if (!name) return { ok: false, error: 'empty file name' }
@@ -188,7 +214,7 @@ function copyFile(name, where) {
   if (!stat.isFile()) return { ok: false, error: 'BMO can only copy files, not folders' };
   if (stat.size > COPY_MAX_BYTES) return { ok: false, error: 'file too big to copy (over 2 GB)' };
   const target = resolveDir(where);
-  if (!target) return { ok: false, error: 'folder not found', where };
+  if (!target) return { ok: false, error: 'folder not found', where, hint: NOT_FOUND_HINT };
   const full = path.resolve(target.dir, freeName(target.dir, path.basename(from)));
   if (!full.startsWith(target.dir + path.sep) || !inHome(full)) return { ok: false, error: 'not allowed' };
   fs.copyFileSync(from, full, fs.constants.COPYFILE_EXCL);
