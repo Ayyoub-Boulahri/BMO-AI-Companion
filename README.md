@@ -13,10 +13,6 @@
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
 </p>
 
-<p align="center"><img src="docs/images/hero.png" alt="BMO saying hi" width="320"></p>
-
-## Watch BMO in action
-
 <p align="center">
   <a href="docs/videos/bmo-launch.mp4"><img src="docs/images/video-thumb.jpg" alt="Watch the BMO video" width="720"></a><br>
   <sub>Click to watch (1 min 55 s): talking to BMO, its faces, music, files, chained actions, web answers, alerts and monitoring.<br>
