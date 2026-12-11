@@ -76,22 +76,32 @@ export function createActions({ face, sfx, bmoSays, ask, turn, history, userName
    * @param ctx {{ userText: string, later: {name, arg}[] }} later: actions to run once BMO has spoken
    */
   async function runTool(name, args, ctx) {
+    const known = Object.hasOwn(TOOL_RUN, name);
+    const { result, outcome } = await callTool(name, args, ctx, known);
+    window.bmo.monitoring?.tool(known ? name : 'unknown', outcome); // dashboard + "actions keep failing" alert
+    return result;
+  }
+
+  /** -> { result, outcome: 'ok' | 'failed' (the tool said no) | 'error' (it crashed) | 'refused' (BMO's rules) } */
+  async function callTool(name, args, ctx, known) {
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
     args = args && typeof args === 'object' ? args : {};
     console.info('[BMO] tool', name, JSON.stringify(args));
-    if (!Object.hasOwn(TOOL_RUN, name)) return { ok: false, error: `BMO has no tool called ${name}` };
+    const refused = (error) => ({ result: { ok: false, error }, outcome: 'refused' });
+    if (!known) return refused(`BMO has no tool called ${name}`);
     // The model called several tools at once and guessed a value it only gets from an earlier
     // result ("[path from find_file]"): not run, it calls again with the real value.
     const guessed = Object.values(args).find((v) => typeof v === 'string' && PLACEHOLDER_RE.test(v));
-    if (guessed) return { ok: false, error: `not run: "${guessed}" is not a real value. Call this tool again with the real value from the earlier tool result` };
+    if (guessed) return refused(`not run: "${guessed}" is not a real value. Call this tool again with the real value from the earlier tool result`);
     if (ASKED_FOR.includes(name) && !TOOL_NEEDS[name]?.test(ctx.userText || '')) {
-      return { ok: false, error: `not done: your friend did not ask for ${name}` + (name === 'set_location' ? ' (show_weather takes any city)' : '') };
+      return refused(`not done: your friend did not ask for ${name}` + (name === 'set_location' ? ' (show_weather takes any city)' : ''));
     }
     try {
-      return await TOOL_RUN[name](args, ctx);
+      const result = await TOOL_RUN[name](args, ctx);
+      return { result, outcome: result?.ok === false ? 'failed' : 'ok' };
     } catch (err) {
       console.warn('[BMO] tool failed:', name, err);
-      return { ok: false, error: err.message || 'it did not work' };
+      return { result: { ok: false, error: err.message || 'it did not work' }, outcome: 'error' };
     }
   }
 

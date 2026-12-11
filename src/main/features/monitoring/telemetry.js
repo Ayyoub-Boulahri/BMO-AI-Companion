@@ -2,7 +2,9 @@
 // Off unless OTEL_EXPORTER_OTLP_ENDPOINT is set (infra/docker/bmo.sh start --monitoring). When off,
 // the OpenTelemetry SDK is never loaded and every function here does nothing (logs still go
 // to the console). Nothing personal is recorded: no messages, transcripts or action arguments.
+// Failures and timings also go to events.js (always, even when off): the built-in alerts read them.
 const { metrics, logs, SeverityNumber } = require('@opentelemetry/api');
+const events = require('./events');
 const { version } = require('../../../../package.json');
 
 const ENABLED = Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
@@ -30,6 +32,20 @@ function createInstruments(meter) {
     llmTokens: meter.createCounter('bmo.llm.tokens', { unit: '{token}', description: 'Tokens read (input) and written (output)' }),
     voice: seconds('bmo.voice.duration', 'Speech-to-text (stt) and text-to-speech (tts) time'),
     actions: meter.createCounter('bmo.actions', { unit: '{action}', description: 'PC actions run (open, volume, screenshot...)' }),
+    web: meter.createCounter('bmo.web.lookups', { unit: '{lookup}', description: 'Web answers (attribute outcome: ok, empty, error)' }),
+    tools: meter.createCounter('bmo.tools.calls', {
+      unit: '{call}',
+      description: 'Tool calls by the AI (attributes tool, outcome: ok, failed = the tool said no, error = it crashed, refused = not asked for)',
+    }),
+    selfChecks: meter.createCounter('bmo.tools.self_checks', {
+      unit: '{check}',
+      description: 'Answers sent back to the AI (kind: claim = said it did something no tool did, promise = said it would check and did not)',
+    }),
+    toolRounds: meter.createHistogram('bmo.tools.rounds', {
+      unit: '{round}',
+      description: 'Tool rounds before an answer (0 = answered without tools)',
+      advice: { explicitBucketBoundaries: [0, 1, 2, 3, 4, 5, 6] },
+    }),
   };
 }
 
@@ -95,6 +111,8 @@ const NS = 1e9; // Ollama reports durations in nanoseconds
  *          firstToken?: number|null, stats?: object|null}} r  stats = Ollama's final "done" message
  */
 function llmReply({ model, outcome, seconds, firstToken = null, stats = null }) {
+  if (outcome !== 'aborted') events.record('llm', outcome);
+  if (outcome === 'ok' && firstToken != null) events.record('llm.first_token', 'ok', firstToken);
   if (!m) return;
   const attrs = { model: model || 'unknown' };
   m.llmDuration.record(seconds, { ...attrs, outcome });
@@ -115,9 +133,11 @@ async function timeVoice(kind, fn) {
   try {
     const result = await fn();
     m?.voice.record((performance.now() - started) / 1000, { kind, outcome: 'ok' });
+    events.record(kind, 'ok');
     return result;
   } catch (err) {
     m?.voice.record((performance.now() - started) / 1000, { kind, outcome: 'error' });
+    events.record(kind, 'error');
     log.warn('voice', `${kind} failed`, { kind, error: err.message });
     throw err;
   }
@@ -128,25 +148,65 @@ function action(name, outcome) {
   m?.actions.add(1, { action: name, outcome });
 }
 
+/** One web answer. outcome: 'ok' | 'empty' (nothing found) | 'error' (every source failed). */
+function webLookup(outcome) {
+  events.record('web', outcome);
+  m?.web.add(1, { outcome });
+}
+
+/** One tool call by the AI (tool calling mode). outcome: 'ok' | 'failed' | 'error' | 'refused'. */
+function tool(name, outcome) {
+  events.record('tool', outcome);
+  m?.tools.add(1, { tool: name, outcome });
+}
+
+/** An answer sent back to the AI once. kind: 'claim' | 'promise'. */
+function selfCheck(kind) {
+  events.record('self_check', kind);
+  m?.selfChecks.add(1, { kind });
+}
+
+/** How many tool rounds one answer needed. */
+function toolRounds(n) {
+  m?.toolRounds.record(n);
+}
+
 /**
- * Battery and CPU temperature, which the collector's host metrics don't have (needed for the
- * battery / heat alerts). read() is called at each export and resolves like pc.status():
- * { battery?: { percent, pluggedIn }, cpu?: { temp } }. Missing values are skipped.
+ * What the collector's host metrics don't have (needed for the alerts): battery, CPU and GPU
+ * temperature, GPU memory, and BMO's brain (Ollama). read() is called at each export and returns
+ * health.js's latest sample: { battery?: { percent, pluggedIn }, cpu?: { temp },
+ * gpu?: { temp, memUsedGb, memTotalGb }, ollama?: { up, modelReady, model, vram } }. Missing values are skipped.
  */
 function observeComputer(read) {
   if (!ENABLED) return;
   const meter = metrics.getMeter('bmo', version);
-  const battery = meter.createObservableGauge('bmo.battery.level', { unit: '%', description: 'Battery charge' });
-  const plugged = meter.createObservableGauge('bmo.battery.plugged_in', { description: '1 when the charger is plugged in, else 0' });
-  const temp = meter.createObservableGauge('bmo.cpu.temperature', { unit: 'Cel', description: 'CPU package temperature' });
+  const gauge = (name, unit, description) => meter.createObservableGauge(name, { ...(unit ? { unit } : {}), description });
+  const g = {
+    battery: gauge('bmo.battery.level', '%', 'Battery charge'),
+    plugged: gauge('bmo.battery.plugged_in', '', '1 when the charger is plugged in, else 0'),
+    temp: gauge('bmo.cpu.temperature', 'Cel', 'CPU package temperature'),
+    gpuTemp: gauge('bmo.gpu.temperature', 'Cel', 'NVIDIA GPU temperature'),
+    gpuMem: gauge('bmo.gpu.memory.utilization', '1', 'Share of the NVIDIA GPU memory in use (0 to 1)'),
+    up: gauge('bmo.ollama.up', '', '1 when Ollama answers, else 0'),
+    ready: gauge('bmo.ollama.model_ready', '', '1 when a model BMO can use is installed, else 0'),
+    vram: gauge('bmo.llm.model_vram', '1', 'Share of the loaded model that is in GPU memory (below 1 = partly on the CPU, slow)'),
+  };
   meter.addBatchObservableCallback(async (result) => {
     try {
       const s = await read();
-      if (Number.isFinite(s.battery?.percent)) result.observe(battery, s.battery.percent);
-      if (typeof s.battery?.pluggedIn === 'boolean') result.observe(plugged, s.battery.pluggedIn ? 1 : 0);
-      if (Number.isFinite(s.cpu?.temp)) result.observe(temp, s.cpu.temp);
+      const put = (gaugeOf, value, attrs) => { if (Number.isFinite(value)) result.observe(gaugeOf, value, attrs); };
+      put(g.battery, s.battery?.percent);
+      if (typeof s.battery?.pluggedIn === 'boolean') result.observe(g.plugged, s.battery.pluggedIn ? 1 : 0);
+      put(g.temp, s.cpu?.temp);
+      put(g.gpuTemp, s.gpu?.temp);
+      if (s.gpu?.memTotalGb) put(g.gpuMem, s.gpu.memUsedGb / s.gpu.memTotalGb);
+      if (s.ollama) {
+        result.observe(g.up, s.ollama.up ? 1 : 0);
+        if (s.ollama.up) result.observe(g.ready, s.ollama.modelReady ? 1 : 0);
+        if (s.gpu) put(g.vram, s.ollama.vram, { model: s.ollama.loaded || 'unknown' }); // CPU-only computers: always 0, not a problem
+      }
     } catch { /* no reading this time */ }
-  }, [battery, plugged, temp]);
+  }, Object.values(g));
 }
 
-module.exports = { ENABLED, init, shutdown, log, llmReply, timeVoice, action, observeComputer };
+module.exports = { ENABLED, init, shutdown, log, llmReply, timeVoice, action, webLookup, tool, selfCheck, toolRounds, observeComputer };

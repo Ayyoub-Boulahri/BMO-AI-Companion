@@ -72,7 +72,8 @@ async function lookUp(question, { home = '' } = {}) {
       console.warn('[BMO] web source failed:', err.message);
     }
   }
-  return { ok: false, error: lastErr ? lastErr.message : 'nothing found', query: q };
+  // failed: a source broke (offline, blocked) and none answered; else simply nothing was found
+  return { ok: false, error: lastErr ? lastErr.message : 'nothing found', query: q, ...(lastErr ? { failed: true } : {}) };
 }
 
 module.exports = { lookUp, currenciesIn, cleanQuery, readPage, warmUp, close };

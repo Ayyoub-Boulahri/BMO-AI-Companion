@@ -12,7 +12,7 @@ export function createSettingsPanel(deps) {
   const el = {
     name: $('set-name'), city: $('set-city'), citySave: $('set-city-save'), cityStatus: $('set-city-status'),
     model: $('set-model'), modelNote: $('set-model-note'), voice: $('set-voice'), test: $('set-voice-test'),
-    rate: $('set-rate'), rateOut: $('set-rate-out'), voiceOn: $('set-voice-on'), sfxOn: $('set-sfx-on'), tray: $('set-tray'),
+    rate: $('set-rate'), rateOut: $('set-rate-out'), voiceOn: $('set-voice-on'), sfxOn: $('set-sfx-on'), tray: $('set-tray'), alerts: $('set-alerts'),
   };
   let current = null; // last settings from main
   let lastFocus = null;
@@ -60,6 +60,7 @@ export function createSettingsPanel(deps) {
     el.voiceOn.disabled = !deps.voice.available;
     el.sfxOn.checked = deps.sfx.enabled;
     el.tray.checked = current.closeToTray;
+    el.alerts.checked = current.alerts !== false;
   }
 
   const showRate = () => {
@@ -97,6 +98,7 @@ export function createSettingsPanel(deps) {
   el.voiceOn.addEventListener('change', () => { if (el.voiceOn.checked !== deps.voice.enabled) deps.toggleVoice(); });
   el.sfxOn.addEventListener('change', () => { if (el.sfxOn.checked !== deps.sfx.enabled) deps.toggleSfx(); });
   el.tray.addEventListener('change', () => save({ closeToTray: el.tray.checked }));
+  el.alerts.addEventListener('change', () => save({ alerts: el.alerts.checked }));
   $('settings-form').addEventListener('submit', (e) => e.preventDefault());
 
   function open() {

@@ -25,7 +25,8 @@ src/
                          screenshot, system, clipboard), index.js = the public API, ipc.js (pc:*)
       web/               web answers: http, money, news, wikipedia, pages, search (hidden window),
                          index.js = routing + lookUp, ipc.js (web:*)
-      monitoring/        telemetry.js (OpenTelemetry) and alerts.js (Alertmanager polling)
+      monitoring/        telemetry.js (OpenTelemetry), events.js (recent failures), health.js (30 s samples),
+                         alerts.js (Alertmanager polling) or local-alerts.js (built-in rules), ipc.js
   preload/index.js       window.bmo: the only API the page can use
   renderer/              the page (ES modules, no Node)
     index.html, app.js   markup and the controller (ask() flow, voice, idle, boot)
@@ -85,7 +86,7 @@ flowchart LR
     set["settings.js<br/>settings.json"]
     pcm["pc/<br/>apps, folders, files, notes,<br/>screenshot, volume, lock,<br/>status, clipboard, close"]
     web["web/<br/>web answers +<br/>hidden search window"]
-    mon["monitoring/<br/>telemetry + alerts"]
+    mon["monitoring/<br/>telemetry, health,<br/>alerts (built-in or Alertmanager)"]
     win["window.js<br/>window + tray"]
     ipc --> ollama & tts & stt & wx & mus & pcm & web
     set --> tts
@@ -241,6 +242,48 @@ and table rows that match the question (and the list or table under a matching h
 
 The computer actions are a fixed list in `src/main/features/pc`: BMO never runs a command the model wrote,
 can't delete or install anything, and app entries that reboot, shut down or log out are never launched.
+
+## Alerts and monitoring
+
+BMO says what's wrong with the computer or with itself, and how to fix it. The window side
+(`src/renderer/features/alerts/alerts.js`) is the same whatever the source: it waits for a quiet
+moment (critical alerts: only for BMO to finish talking), lets the AI word the alert in BMO's
+style, or says the rule's text as written when the AI itself is the problem (`affectsBmo`).
+
+```mermaid
+flowchart LR
+  subgraph main["main process: src/main/features/monitoring"]
+    ev["events.js<br/>recent failures and timings<br/>(llm, tts, stt, web, tool)"]
+    he["health.js<br/>every 30 s: pc.status()<br/>+ ollama.health()"]
+    tel["telemetry.js"]
+    loc["local-alerts.js<br/>15 rules, for / keep,<br/>inhibition"]
+    am["alerts.js<br/>polls Alertmanager"]
+  end
+  tel --> ev
+  he --> loc
+  ev --> loc
+  he -->|gauges| tel
+  tel -->|OTLP, with --monitoring| P[("Prometheus<br/>alerts.yml")] --> A[("Alertmanager")] --> am
+  loc -->|"no monitoring stack"| W["window: BMO says it"]
+  am -->|"BMO_ALERTMANAGER_URL"| W
+```
+
+- **Without Docker** (the default) `local-alerts.js` runs the rules after each health sample. A rule
+  must hold for `for` before BMO says it and stays on for `keep` after (so a temperature hovering
+  around 90 doesn't make BMO talk again and again). Event rules count failures in a window
+  (`events.js`, fed by telemetry.js even when OpenTelemetry is off).
+- **With the monitoring stack** (`BMO_ALERTMANAGER_URL`) Prometheus evaluates the same rules from
+  `infra/monitoring/alerts.yml` and BMO polls Alertmanager (silences work there). `health.js` still
+  runs: its samples are the dashboard's gauges.
+- **Causes before symptoms**: "slow replies" is not told while memory is full, the CPU or GPU is
+  hot or the model spills onto the CPU; "Ollama down" hides everything else about the brain.
+  `inhibit_rules` in `alertmanager.yml`, `INHIBITED_BY` in `local-alerts.js`.
+- **Keep both in step**: a new alert goes in `local-alerts.js` (built-in), `alerts.yml` (+ a test in
+  `alerts_test.yml`), and its metric in `telemetry.js`. Rule tests:
+  `docker run --rm -v "$PWD/infra/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /m/alerts_test.yml`.
+- Settings `alerts: false` mutes them (main drops new alerts; ones already told still get their "fixed" line).
+- Tool calling reports every call (`bmo.tools.calls`: ok, failed, error, refused; only the name,
+  never the arguments), self-checks and rounds per answer through `window.bmo.monitoring`.
 
 ## Settings and the tray
 

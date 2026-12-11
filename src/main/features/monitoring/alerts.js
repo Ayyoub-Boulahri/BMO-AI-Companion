@@ -68,4 +68,4 @@ function stop() {
   timer = null;
 }
 
-module.exports = { start, stop };
+module.exports = { start, stop, enabled: Boolean(BASE) };

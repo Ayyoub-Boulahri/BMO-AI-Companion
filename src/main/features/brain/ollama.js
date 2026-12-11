@@ -129,6 +129,7 @@ async function streamChat({ messages, tools, signal, onDelta }, run) {
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let sent = 0; // tool mode: text already passed to onDelta
   const toolCalls = [];
   for await (const chunk of res.body) {
     buf += decoder.decode(chunk, { stream: true });
@@ -145,14 +146,65 @@ async function streamChat({ messages, tools, signal, onDelta }, run) {
       if (delta) {
         run.firstToken ??= performance.now();
         full += delta;
-        onDelta?.(delta);
+        if (!tools) { onDelta?.(delta); continue; }
+        // Tool mode: never show a tool call the model wrote as text (see textToolCalls).
+        const safe = full.slice(0, shownUpTo(full));
+        if (safe.length > sent) { onDelta?.(safe.slice(sent)); sent = safe.length; }
       }
     }
   }
-  return { content: full, toolCalls };
+  if (!tools) return { content: full, toolCalls };
+  // qwen sometimes writes "<tool_call>{json}</tool_call>" in the text (after a few words) instead of
+  // a real tool call, and Ollama passes it on as text: turn it into a real call.
+  const fromText = textToolCalls(full);
+  if (fromText.calls.length && !toolCalls.length) toolCalls.push(...fromText.calls);
+  return { content: fromText.calls.length || fromText.text !== full ? fromText.text : full, toolCalls };
+}
+
+const TOOL_TAG = '<tool_call>';
+
+/** How much of the streamed text can be shown: everything before "<tool_call>" (or a start of it at the end). */
+function shownUpTo(text) {
+  const at = text.indexOf(TOOL_TAG);
+  if (at >= 0) return at;
+  for (let n = Math.min(TOOL_TAG.length - 1, text.length); n > 0; n--) {
+    if (TOOL_TAG.startsWith(text.slice(-n))) return text.length - n;
+  }
+  return text.length;
+}
+
+/** "<tool_call>{"name": ..., "arguments": {...}}</tool_call>" blocks in the text -> { calls, text without them }. */
+function textToolCalls(text) {
+  const calls = [];
+  const rest = text.replace(/<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g, (_m, body) => {
+    try {
+      const j = JSON.parse(body);
+      if (typeof j.name === 'string') calls.push({ function: { name: j.name, arguments: j.arguments ?? j.parameters ?? {} } });
+    } catch { /* not JSON: dropped from the text anyway */ }
+    return '';
+  });
+  return { calls, text: rest.replace(/\n{3,}/g, '\n\n').trim() };
 }
 
 /** Forget the picked model (the settings changed): the next call picks again. */
 function reset() { cachedModel = null; capsCache.clear(); }
 
-module.exports = { status, chat, listModels, reset, BASE };
+/**
+ * For the alerts (monitoring/health.js): is Ollama up, is a model BMO can use installed, and how
+ * much of the loaded model sits in GPU memory (vram < 1: the GPU is full, part runs on the CPU, slow).
+ * -> { up, modelReady, model, error?, loaded?, vram? }
+ */
+async function health() {
+  const s = await status();
+  if (!s.ok && !s.models) return { up: false, modelReady: false, error: s.error };
+  const out = { up: true, modelReady: s.ok, model: s.ok ? s.model : null, ...(s.ok ? {} : { error: s.error }) };
+  try {
+    const res = await fetch(`${BASE}/api/ps`, { signal: AbortSignal.timeout(3000) });
+    const { models = [] } = res.ok ? await res.json() : {};
+    const loaded = models.find((m) => m.name === out.model || m.model === out.model);
+    if (loaded?.size > 0) Object.assign(out, { loaded: loaded.name, vram: +(Math.min(1, (loaded.size_vram || 0) / loaded.size)).toFixed(3) });
+  } catch { /* older Ollama: no /api/ps */ }
+  return out;
+}
+
+module.exports = { status, health, chat, listModels, reset, BASE, textToolCalls, shownUpTo };

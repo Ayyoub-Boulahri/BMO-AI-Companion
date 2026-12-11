@@ -94,15 +94,24 @@ contextBridge.exposeInMainWorld('bmo', {
   },
 
   settings: {
-    /** -> Promise<{ name, model, voice, rate, closeToTray, voices: [{id, label}], modelForced }> */
+    /** -> Promise<{ name, model, voice, rate, closeToTray, alerts, voices: [{id, label}], modelForced }> */
     get: () => ipcRenderer.invoke('settings:get'),
-    /** @param patch some of { name, model, voice, rate, closeToTray } -> Promise<settings> */
+    /** @param patch some of { name, model, voice, rate, closeToTray, alerts } -> Promise<settings> */
     set: (patch) => ipcRenderer.invoke('settings:set', patch),
   },
 
   alerts: {
-    /** Alerts from the monitoring stack: fn({ firing: [alert], resolved: [alert] }), see src/main/features/monitoring/alerts.js. */
+    /** Alerts (Alertmanager, or BMO's own checks): fn({ firing: [alert], resolved: [alert] }), see src/main/features/monitoring/. */
     onUpdate: (fn) => ipcRenderer.on('alerts:update', (_e, update) => fn(update)),
+  },
+
+  monitoring: {
+    /** One tool call by the AI. outcome: 'ok' | 'failed' | 'error' | 'refused' (only the name, never the arguments). */
+    tool: (name, outcome) => ipcRenderer.send('monitoring:tool', String(name), outcome),
+    /** An answer sent back to the AI once. kind: 'claim' | 'promise'. */
+    selfCheck: (kind) => ipcRenderer.send('monitoring:selfCheck', kind),
+    /** Tool rounds one answer needed. */
+    rounds: (n) => ipcRenderer.send('monitoring:rounds', n),
   },
 
   app: {
